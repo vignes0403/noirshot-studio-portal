@@ -1,0 +1,747 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOIRSHOT // MISSION CONTROL</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="bg-grid"></div>
+  <div class="app-shell">
+        <aside class="sidebar">
+      <div class="brand-box">
+        <div class="brand-mark" aria-hidden="true">N</div>
+        <div class="brand-text">
+          <div class="brand-title">NOIRSHOT</div>
+          <div class="brand-sub">Studio · 0-VRAM</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Main Navigation">
+        <div class="nav-group-lbl">Workspace</div>
+        <button class="nav-btn active" data-tab="deck" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          <span>Home &amp; Jobs</span>
+        </button>
+        <button class="nav-btn" data-tab="launch" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/></svg>
+          <span>Create Studio</span>
+        </button>
+        <button class="nav-btn" data-tab="ai" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span>Local Chat</span>
+        </button>
+
+        <div class="nav-group-lbl">System</div>
+        <button class="nav-btn" data-tab="radar" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span>System Monitor</span>
+        </button>
+        <button class="nav-btn" data-tab="catalog" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>
+          <span>Models &amp; Notes</span>
+        </button>
+        <button class="nav-btn" data-tab="vault" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 20V10"/><path d="M12 20V4"/><path d="M6 20v-6"/></svg>
+          <span>Usage &amp; Credits</span>
+        </button>
+
+        <div class="nav-group-lbl">Help</div>
+        <button class="nav-btn" data-tab="guide" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+          <span>Quick Guide</span>
+        </button>
+      </nav>
+
+      <div class="side-foot">
+        <div class="side-hw-card">
+          <div class="side-hw-row"><span class="side-hw-k">GPU</span><span class="side-hw-v">RX 9060 XT · 16G</span></div>
+          <div class="side-hw-row"><span class="side-hw-k">API</span><span class="side-hw-v">noirshot-ai · :8000</span></div>
+          <div class="side-quick-links">
+            <a class="side-qlink" href="http://127.0.0.1:8080/" target="_blank" rel="noopener">WebUI ↗</a>
+            <a class="side-qlink" href="http://127.0.0.1:5678/" target="_blank" rel="noopener">n8n ↗</a>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-wrap">
+      <header class="hud-top">
+        <div class="hud-stats" id="hud-pills">
+          <span class="pill live"><span class="dot"></span>ENGINE ONLINE</span>
+          <span class="pill" id="p-gpu">GPU --%</span>
+          <span class="pill" id="p-vram">VRAM -- / 16G</span>
+          <span class="pill" id="p-cpu">CPU --%</span>
+          <span class="pill" id="p-temp">TEMP --°C</span>
+        </div>
+        <div class="hud-actions">
+          <select id="theme-select" class="theme-select" title="Switch Visual Theme">
+            <option value="extreme-dark">Extreme Dark</option>
+            <option value="obsidian" selected>NOIRSHOT Dark</option>
+            <option value="light-dark">Light Dark</option>
+            <option value="daylight">Daylight</option>
+          </select>
+          <label class="toggle-wrap">
+            <input type="checkbox" id="live-switch" />
+            <span>Auto-Refresh</span>
+          </label>
+          <button class="btn" id="btn-storage-toggle">Drives</button>
+          <button class="btn" id="btn-dock-toggle">Apps</button>
+          <button class="btn danger" id="btn-free-vram">Clear VRAM</button>
+        </div>
+        <div id="hud-drawer" style="display:none;width:100%;padding-top:10px;border-top:1px solid rgba(22,143,255,0.22)"></div>
+      </header>
+
+      <main class="content">
+        <section class="panel active" id="tab-deck">
+          <div class="home-hero">
+            <div>
+              <div class="hero-greet" id="home-greeting">Welcome back, <span class="accent-name">Vignes</span></div>
+              <div class="muted" id="home-sub">NOIRSHOT Studio ready · 16 GB RX 9060 XT · 0-VRAM idle mode</div>
+            </div>
+            <div class="row-inline">
+              <button class="btn" id="btn-refresh-jobs">Refresh</button>
+              <button class="btn primary" id="btn-new-creation">+ New Creation</button>
+            </div>
+          </div>
+
+          <div class="kpi-row">
+            <button class="kpi-tile kpi-pending" id="kpi-pending" type="button">
+              <span class="kpi-label">Needs Action / Active</span>
+              <span class="kpi-num" id="kpi-pending-val">0</span>
+              <span class="kpi-foot">Click to filter queue →</span>
+            </button>
+            <button class="kpi-tile kpi-done" id="kpi-done" type="button">
+              <span class="kpi-label">Completed Runs</span>
+              <span class="kpi-num" id="kpi-done-val">0</span>
+              <span class="kpi-foot">Jump to Latest Files →</span>
+            </button>
+            <button class="kpi-tile kpi-vram" id="kpi-vram" type="button">
+              <span class="kpi-label">GPU VRAM Status</span>
+              <span class="kpi-num" id="kpi-vram-val">-- / 16G</span>
+              <span class="kpi-foot">Open System Monitor →</span>
+            </button>
+            <div class="kpi-tile kpi-modes">
+              <span class="kpi-label">Quick Create</span>
+              <div class="mode-jump-grid">
+                <button class="mode-pill m-voice" data-jump-gen="voice" type="button">Voice &amp; Img</button>
+                <button class="mode-pill m-dub" data-jump-gen="dub" type="button">Tamil Dub</button>
+                <button class="mode-pill m-3d" data-jump-gen="3d" type="button">3D GLB</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-grid">
+            <div class="stack">
+              <div class="card">
+                <div class="sec-head" style="margin-bottom:10px">
+                  <div class="card-title" style="margin:0">JOB QUEUE</div>
+                  <div class="filter-bar" id="job-filter-bar">
+                    <button class="f-chip active" data-jfilter="all" type="button">All</button>
+                    <button class="f-chip" data-jfilter="pending_approval" type="button">Pending</button>
+                    <button class="f-chip" data-jfilter="running" type="button">Running</button>
+                    <button class="f-chip" data-jfilter="completed" type="button">Done</button>
+                    <button class="f-chip" data-jfilter="failed" type="button">Failed</button>
+                  </div>
+                </div>
+                <div id="jobs-list" class="stack"></div>
+              </div>
+
+              <div class="card" id="latest-drawer">
+                <div class="sec-head" style="margin-bottom:8px">
+                  <div class="card-title" style="margin:0">LATEST FILES</div>
+                  <div class="row-inline">
+                    <button class="btn" id="btn-copy-latest-path">Open Folder</button>
+                    <button class="btn" id="btn-refresh-latest">Refresh</button>
+                  </div>
+                </div>
+                <div id="latest-body" class="muted">Loading latest project outputs...</div>
+              </div>
+            </div>
+
+            <div class="stack">
+              <div class="card" id="job-inspector">
+                <div class="card-title">PREVIEW &amp; INSPECTOR</div>
+                <div class="muted">Select any job on the left to preview audio, images, videos, or 3D models, or use the quick action buttons directly on a job row.</div>
+              </div>
+
+              
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-launch">
+          <div class="sec-head">
+            <div>
+              <h2>CREATE STUDIO</h2>
+              <div class="muted" style="margin-top:3px">Pick what you want to create below. Every job runs one GPU model at a time and frees VRAM automatically.</div>
+            </div>
+          </div>
+
+          <div class="profile-bar" id="studio-profile-bar" role="group" aria-label="Studio Performance Profile">
+            <div class="profile-bar-label">
+              <strong>STUDIO MODE</strong>
+              <span class="muted" id="profile-summary">Balanced — Best overall speed, quality, and disk efficiency</span>
+            </div>
+            <div class="profile-pills">
+              <button class="prof-btn prof-speed" data-profile="speed" type="button">
+                <span>⚡ Speed</span>
+                <small>Fastest · Smallest Files</small>
+              </button>
+              <button class="prof-btn prof-balanced active" data-profile="balanced" type="button">
+                <span>⚖ Balanced</span>
+                <small>Daily Efficiency (Default)</small>
+              </button>
+              <button class="prof-btn prof-performance" data-profile="performance" type="button">
+                <span>✦ Performance</span>
+                <small>Max Detail · Higher Time</small>
+              </button>
+            </div>
+          </div>
+
+          <div class="gen-tabs" role="tablist" aria-label="Creation Tools">
+            <button class="gen-tab active" data-gen="voice" type="button">
+              <span class="gen-tab-title">Voice &amp; Images</span>
+              <span class="gen-tab-sub">Script → Voice + Stills</span>
+            </button>
+            <button class="gen-tab" data-gen="dub" type="button">
+              <span class="gen-tab-title">Tamil → English Dub</span>
+              <span class="gen-tab-sub">Subtitles + English Voice</span>
+            </button>
+            
+            <button class="gen-tab" data-gen="3d" type="button">
+              <span class="gen-tab-title">3D Models</span>
+              <span class="gen-tab-sub">Image / Text → .GLB</span>
+            </button>
+          </div>
+
+          <div class="gen-pane active" id="gen-pane-voice">
+            <div class="card">
+              <div class="card-title">Voice &amp; Images (From Text)</div>
+            <div class="gen-hint">Type sentences to generate cloned voice clips, image descriptions to generate pictures, or both together.</div>
+              <label>Folder Name<input id="wa-slug" value="noirshot-cut" /></label>
+              <label>Image Style / Engine
+                <select id="wa-model">
+                  <option value="Z-Image Turbo (Fast)">Z-Image Turbo (Fast)</option>
+                  <option value="Qwen Image 2.1 Turbo (Quality)">Qwen Image 2.1 Turbo (Quality)</option>
+                  <option value="Keep Current SD.Next Model">Keep Current SD.Next Model</option>
+                </select>
+              </label>
+              <label>Voice Script (1 clip per line)<textarea id="wa-script" rows="4" placeholder="Welcome back to NOIRSHOT."></textarea></label>
+              <label>Image Prompts (1 image per line)<textarea id="wa-prompts" rows="3" placeholder="Dark obsidian AI desk, electric blue rim lighting, 8k product photography"></textarea></label>
+              <label>Quick Image Size
+                <select id="wa-size-preset">
+                  <option value="auto">Model Recommended Size</option>
+                  <option value="1024x1024">Square 1:1 (1024×1024 · Fast)</option>
+                  <option value="1536x1536">High-Res Square 1:1 (1536×1536 · Qwen 2.1)</option>
+                  <option value="1280x720">YouTube Wide 16:9 (1280×720)</option>
+                  <option value="1664x928">YouTube HD 16:9 (1664×928 · Qwen 2.1)</option>
+                  <option value="720x1280">Shorts / Reels 9:16 (720×1280)</option>
+                  <option value="928x1664">Shorts / Reels HD 9:16 (928×1664 · Qwen 2.1)</option>
+                </select>
+              </label>
+              <div class="row-4">
+                <label>Width<input id="wa-w" type="number" value="1024" /></label>
+                <label>Height<input id="wa-h" type="number" value="1024" /></label>
+                <label>Steps<input id="wa-steps" type="number" value="8" /></label>
+                <label>Guidance (CFG)<input id="wa-cfg" type="number" step="0.5" min="0" max="15" value="1.0" /></label>
+              </div>
+              <div class="preset-note" id="wa-preset-note">Auto-defaults loaded for selected image model.</div>
+              <label class="chk"><input type="checkbox" id="wa-appr" checked /> Confirm Before Running</label>
+              <button class="btn primary full" id="btn-submit-a">Generate Voice &amp; Images</button>
+              <div class="status-msg" id="wa-msg"></div>
+            </div>
+          </div>
+
+          <div class="gen-pane" id="gen-pane-dub">
+            <div class="card">
+              <div class="card-title">Tamil Video → English Subtitles &amp; Dub</div>
+            <div class="gen-hint">Pick a recorded Tamil video to create timed English subtitles (.srt/.ass) and an optional English voice track.</div>
+              <label>Folder Name<input id="wb-slug" value="tamil-dub-01" /></label>
+              <label>Select Recording
+                <div class="row-inline">
+                  <select id="wb-obs-select" style="flex:1"><option value="">Click Find Clips to list recordings...</option></select>
+                  <button type="button" class="btn" id="btn-scan-obs">Find Clips</button>
+                </div>
+              </label>
+              <label>Video File Path<input id="wb-media" placeholder="/media/vigneswaran-m/Shared1/Videos/clip.mkv" /></label>
+              <label class="chk"><input type="checkbox" id="wb-dub" checked /> Also Generate English Voice Dub</label>
+              <label class="chk"><input type="checkbox" id="wb-appr" checked /> Confirm Before Running</label>
+              <button class="btn primary full" id="btn-submit-b">Create English Subtitles &amp; Dub</button>
+              <div class="status-msg" id="wb-msg"></div>
+            </div>
+          </div>
+
+          
+
+          <div class="gen-pane" id="gen-pane-3d">
+            <div class="card">
+            <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+              <div class="card-title" style="margin:0">3D Model Creator (.GLB Export)</div>
+              <div class="row-inline" style="gap:8px">
+                <span class="muted" id="wd-caps">Checking 3D stack...</span>
+                <button class="btn" id="btn-refresh-3d">Refresh</button>
+                <button class="btn" id="btn-launch-3d">Open Full 3D Studio</button>
+              </div>
+            </div>
+            <div class="gen-hint">Turn a picture or description into a clean 3D model for Blender, Unity, or video projects.</div>
+            <div class="grid-3">
+              <div>
+                <label class="lbl">Folder Name</label>
+                <input class="inp" id="wd-slug" value="asset3d-build" />
+              </div>
+              <div>
+                <label class="lbl">How to Start</label>
+                <select class="inp" id="wd-mode">
+                  <option value="single">From 1 Front Picture</option>
+                  <option value="front_back">From Front + Back Pictures</option>
+                  <option value="prop_sheet">From a 3×3 Grid of Props</option>
+                  <option value="prompt">From a Text Description</option>
+                </select>
+              </div>
+              <div>
+                <label class="lbl">Mesh Cleanup (Blender)</label>
+                <select class="inp" id="wd-cleanup">
+                  <option value="auto">Clean &amp; Smooth (Recommended)</option>
+                  <option value="fast">Quick Cleanup</option>
+                  <option value="rebuild">Deep Rebuild (Best Geometry)</option>
+                  <option value="none">Skip Cleanup (Raw 3D Mesh)</option>
+                </select>
+              </div>
+            </div>
+            <div class="grid-3" style="margin-top:8px">
+              <div>
+                <label class="lbl">3D Detail &amp; Resolution</label>
+                <div class="row-inline">
+                  <select class="inp" id="wd-faces">
+                    <option value="5000">Light (5k · Prop)</option>
+                    <option value="20000" selected>Balanced (20k · Recommended)</option>
+                    <option value="50000">High Detail (50k · Hero)</option>
+                  </select>
+                  <select class="inp" id="wd-res">
+                    <option value="1024" selected>1024</option>
+                    <option value="1536">1536</option>
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label class="lbl">Texture Quality · Height (m) · Seed</label>
+                <div class="row-inline">
+                  <select class="inp" id="wd-tex">
+                    <option value="512">512px</option>
+                    <option value="1024" selected>1024px</option>
+                    <option value="2048">2048px</option>
+                  </select>
+                  <input class="inp" id="wd-height" type="number" step="0.1" value="1.8" title="Height in meters" />
+                  <input class="inp" id="wd-seed" type="number" value="42" title="Seed" />
+                </div>
+              </div>
+              <div>
+                <label class="lbl">Character Skeleton &amp; Motion</label>
+                <div class="row-inline">
+                  <select class="inp" id="wd-rig">
+                    <option value="none">Static Model (No Skeleton)</option>
+                    <option value="standard">Auto-Rig (Standard)</option>
+                    <option value="unity">Auto-Rig (Unity Humanoid)</option>
+                  </select>
+                  <select class="inp" id="wd-move">
+                    <option value="">Rest Pose</option>
+                    <option value="idle">Idle</option>
+                    <option value="walk">Walk</option>
+                    <option value="run">Run</option>
+                    <option value="sprint">Sprint</option>
+                    <option value="jump">Jump</option>
+                    <option value="punch">Punch</option>
+                    <option value="kick">Kick</option>
+                    <option value="dance">Dance</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="grid-2" style="margin-top:8px">
+              <div>
+                <label class="lbl">Front Picture File Path</label>
+                <input class="inp" id="wd-front" placeholder="/mnt/ai_data/outputs/projects/.../images/still_001.png" />
+              </div>
+              <div>
+                <label class="lbl">Back Picture File Path (Optional)</label>
+                <input class="inp" id="wd-back" placeholder="/mnt/ai_data/outputs/projects/.../images/still_002.png" />
+              </div>
+            </div>
+            <label class="lbl" style="margin-top:8px">Describe the 3D Object or Character</label>
+            <input class="inp" id="wd-prompt" placeholder="Stylized cyberpunk courier character in relaxed A-pose, dark matte armor with electric blue trim, white background" />
+            <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <div class="row-inline" style="gap:14px;flex-wrap:wrap">
+                <label class="chk"><input type="checkbox" id="wd-bg" checked /> Remove Background</label>
+                <label class="chk"><input type="checkbox" id="wd-pm" checked /> Match Picture Colors</label>
+                <label class="chk"><input type="checkbox" id="wd-upright" /> Auto-Stand Upright</label>
+                <label class="chk"><input type="checkbox" id="wd-inplace" checked /> Loop Motion in Place</label>
+                <label class="chk"><input type="checkbox" id="wd-roblox" /> Also Export for Roblox</label>
+                <label class="chk"><input type="checkbox" id="wd-appr" checked /> Confirm Before Running</label>
+              </div>
+              <button class="btn primary" id="btn-submit-d">Generate 3D Model</button>
+            </div>
+            <div class="preset-note" id="wd-preset-note">Auto-defaults loaded for selected 3D mode.</div>
+            <div class="status-msg" id="wd-msg"></div>
+            <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px">
+              <div class="muted" style="margin-bottom:6px"><strong>Saved 3D Models (Click to Download)</strong></div>
+              <div id="wd-library" class="muted">Loading AssetFurnace library...</div>
+            </div>
+          </div>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-radar">
+          <div class="sec-head">
+            <h2>LIVE HARDWARE RADAR &amp; STORAGE</h2>
+            <button class="btn primary" id="btn-refresh-ov">SCAN FULL SYSTEM</button>
+          </div>
+
+          <!-- MC_PERF_DECK_START -->
+          <div id="mc-perf-deck" class="mc-deck">
+            <div class="mc-deck-bar">
+              <div class="mc-deck-title">
+                <strong>AMD Radeon RX 9060 XT · Live Performance Telemetry</strong>
+                <span class="muted" id="mc-deck-meta">60s rolling · pure sysfs (0 VRAM · auto-pauses off-tab)</span>
+              </div>
+              <div class="mc-rate-group" role="group" aria-label="Telemetry sample rate">
+                <button class="mc-rate-btn active" data-rate="1000">1s Live</button>
+                <button class="mc-rate-btn" data-rate="2500">2.5s Eco</button>
+                <button class="mc-rate-btn" data-rate="0">Pause</button>
+              </div>
+            </div>
+
+            <div class="mc-perf-grid">
+              <div class="mc-charts-col">
+                <div class="mc-chart-box">
+                  <div class="mc-chart-head">
+                    <span>GPU Utilization <span class="muted">(1 minute)</span></span>
+                    <span class="mc-mono" id="mc-lbl-gpu">0%</span>
+                  </div>
+                  <canvas id="mc-cv-gpu" class="mc-canvas"></canvas>
+                </div>
+
+                <div class="mc-chart-box">
+                  <div class="mc-chart-head">
+                    <span>Dedicated VRAM <span class="mc-leg-solid">━</span> &amp; Shared GTT <span class="mc-leg-dash">╌</span> <span class="muted">(1 minute)</span></span>
+                    <span class="mc-mono" id="mc-lbl-vram">0.00 / 16.0 GiB</span>
+                  </div>
+                  <canvas id="mc-cv-vram" class="mc-canvas"></canvas>
+                </div>
+
+                <div class="mc-subcharts-row">
+                  <div class="mc-chart-box">
+                    <div class="mc-chart-head">
+                      <span>CPU Usage <span class="muted">(1m)</span></span>
+                      <span class="mc-mono" id="mc-lbl-cpu">0%</span>
+                    </div>
+                    <canvas id="mc-cv-cpu" class="mc-canvas mc-canvas-sm"></canvas>
+                  </div>
+                  <div class="mc-chart-box">
+                    <div class="mc-chart-head">
+                      <span>System RAM <span class="muted">(1m)</span></span>
+                      <span class="mc-mono" id="mc-lbl-ram">0.0 / 32.0 GiB</span>
+                    </div>
+                    <canvas id="mc-cv-ram" class="mc-canvas mc-canvas-sm"></canvas>
+                  </div>
+                </div>
+              </div>
+
+              <div class="mc-stats-col">
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">Utilization</div>
+                  <div class="mc-stat-v" id="mc-s-util">0%</div>
+                </div>
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">Clock Speed</div>
+                  <div class="mc-stat-v" id="mc-s-sclk">- / - GHz</div>
+                </div>
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">Power Draw</div>
+                  <div class="mc-stat-v" id="mc-s-pwr">- W / - W</div>
+                </div>
+                <div class="mc-stat-block mc-bar-solid">
+                  <div class="mc-stat-k">Dedicated VRAM</div>
+                  <div class="mc-stat-v" id="mc-s-vram">- / - GiB</div>
+                </div>
+                <div class="mc-stat-block mc-bar-dash">
+                  <div class="mc-stat-k">Shared Memory (GTT)</div>
+                  <div class="mc-stat-v" id="mc-s-gtt">- / - GiB</div>
+                </div>
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">Memory Clock</div>
+                  <div class="mc-stat-v" id="mc-s-mclk">- / - GHz</div>
+                </div>
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">GPU Thermals &amp; Fan</div>
+                  <div class="mc-stat-v" id="mc-s-temp">- °C</div>
+                  <div class="mc-stat-sub" id="mc-s-temp-sub">Hotspot -°C · VRAM -°C · Fan - RPM</div>
+                </div>
+                <div class="mc-stat-block">
+                  <div class="mc-stat-k">CPU &amp; Memory</div>
+                  <div class="mc-stat-v" id="mc-s-cpu">- GHz · - °C</div>
+                  <div class="mc-stat-sub" id="mc-s-mem-sub">Cache - GiB · Swap - GiB · Load -</div>
+                </div>
+
+                <div class="mc-specs-kv">
+                  <div><span>PCIe Speed</span><strong id="mc-k-pcie-cur">-</strong></div>
+                  <div><span>Max PCIe Speed</span><strong id="mc-k-pcie-max">-</strong></div>
+                  <div><span>PCI Bus Address</span><strong id="mc-k-pci-slot">-</strong></div>
+                  <div><span>Kernel Driver</span><strong id="mc-k-driver">amdgpu</strong></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="mc-io-row">
+              <div class="mc-io-card">
+                <div class="mc-io-head">DRIVES · LIVE I/O &amp; THERMALS (DIGITS)</div>
+                <div id="mc-disks-grid" class="mc-disks-grid"></div>
+              </div>
+              <div class="mc-io-card mc-net-card">
+                <div class="mc-io-head">NETWORK · LIVE THROUGHPUT</div>
+                <div id="mc-net-grid" class="mc-net-grid"></div>
+              </div>
+            </div>
+          </div>
+          <!-- MC_PERF_DECK_END -->
+
+          <div class="gauge-grid" id="gauge-grid"></div>
+          <div class="charts-3">
+            <div class="card">
+              <div class="sec-head" style="margin-bottom:8px">
+                <div class="card-title" style="margin:0">VRAM USAGE (%)</div>
+                <span class="muted" id="chart-vram-val" style="font-family:var(--mono);font-size:0.74rem">--%</span>
+              </div>
+              <div class="chart-wrap"><canvas id="live-canvas"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="sec-head" style="margin-bottom:8px">
+                <div class="card-title" style="margin:0">CPU USAGE (%)</div>
+                <span class="muted" id="chart-cpu-val" style="font-family:var(--mono);font-size:0.74rem">--%</span>
+              </div>
+              <div class="chart-wrap"><canvas id="cpu-canvas"></canvas></div>
+            </div>
+            <div class="card">
+              <div class="sec-head" style="margin-bottom:8px">
+                <div class="card-title" style="margin:0">SYSTEM RAM (%)</div>
+                <span class="muted" id="chart-ram-val" style="font-family:var(--mono);font-size:0.74rem">--%</span>
+              </div>
+              <div class="chart-wrap"><canvas id="ram-canvas"></canvas></div>
+            </div>
+          </div>
+          <div class="card">
+            <div class="sec-head" style="margin-bottom:10px">
+              <div class="card-title" style="margin:0">SSD TEMPERATURES (LIVE DIGITS)</div>
+              <span class="muted" id="ssd-driver-pill" style="font-family:var(--mono);font-size:0.72rem">Scanning NVMe + SATA sensors...</span>
+            </div>
+            <div class="ssd-grid" id="ssd-thermals-grid"><div class="muted">Loading drive sensors...</div></div>
+          </div>
+          <div class="split-2">
+            <div class="card"><div class="card-title">DRIVES &amp; SSD TEMPERATURES</div><div id="ov-drives" class="muted">Click SCAN FULL SYSTEM.</div></div>
+            <div class="card"><div class="card-title">FANS, MOUNTS &amp; ACTIVE PORTS</div><div id="ov-mounts" class="muted">Click SCAN FULL SYSTEM.</div></div>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-catalog">
+          <div class="sec-head">
+            <h2>OPENROUTER FREE DROPS &amp; OPENCODE MODELS</h2>
+            <div class="row-inline">
+              <input id="cat-filter" placeholder="Filter models (e.g. flint, gemma, nemotron, vl)..." />
+              <button class="btn primary" id="btn-refresh-cat">SYNC LIVE CATALOG</button>
+            </div>
+          </div>
+          <div class="split-2">
+            <div class="card"><div class="card-title">OPENROUTER LIVE :FREE MODELS (NEWEST FIRST)</div><div id="cat-or" class="scroll-box muted">Loading...</div></div>
+            <div class="card"><div class="card-title">OPENCODE CLI + LOCAL STUDIO MODELS</div><div id="cat-oc" class="scroll-box muted">Loading...</div></div>
+          </div>
+          <div class="card">
+            <div class="sec-head" style="margin-bottom:8px">
+              <div class="card-title" style="margin:0">Project Notes &amp; AI Handoff</div>
+              <div class="row-inline">
+                <button class="btn ok" id="btn-copy-handoff">Copy Handoff</button>
+                <button class="btn primary" id="btn-load-state">View Notes</button>
+              </div>
+            </div>
+            <div class="status-msg" id="state-msg"></div>
+            <pre class="code-out" id="state-viewer" style="max-height:280px">Click View Notes to inspect current project notes or copy the agent handoff prompt.</pre>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-ai">
+          <div class="chat-shell">
+            <div class="card chat-side">
+              <div class="card-title">Projects &amp; Chats</div>
+              <div class="row-inline">
+                <select id="chat-proj" style="flex:1"></select>
+                <button class="btn" id="btn-new-proj">+ PROJ</button>
+              </div>
+              
+              <div style="margin:8px 0"><button class="btn primary full" id="btn-new-thread">+ New Chat</button></div>
+              <details class="chat-settings-drawer">
+                <summary>Project Role &amp; Saved Notes</summary>
+                <div class="chat-settings-body"><label style="margin-top:8px">AI Role<textarea id="chat-sys" rows="2"></textarea></label>
+              <label>Saved Project Notes<textarea id="chat-mem" rows="4" placeholder="Key facts kept across every chat in this project..."></textarea></label>
+              <div class="row-inline" style="margin-bottom:10px">
+                <button class="btn ok" id="btn-save-mem">Save Notes</button>
+                
+              </div></div>
+              </details>
+              <div class="card-title" style="margin-bottom:6px">Saved Chats</div>
+              <div id="chat-threads" class="stack scroll-box" style="max-height:240px"></div>
+            </div>
+
+            <div class="card chat-main">
+              <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
+                <div class="row-inline">
+                  <select id="ai-model">
+                    <option value="gemma4:26b-a4b-it-qat">gemma4:26b-a4b-it-qat (Fast Daily)</option>
+                    <option value="qwen4:35b-a3b-q4_K_M">qwen4:35b-a3b-q4_K_M (Deep Reasoning)</option>
+                  </select>
+                  <label class="chk" style="margin:0"><input type="checkbox" id="ai-unload" /> Clear VRAM After Reply (off = 5m warm)</label>
+                </div>
+                <button class="btn" id="btn-compress-mem">Summarize to Notes</button>
+              </div>
+              <div id="chat-stream" class="chat-stream"></div>
+              <div class="status-msg" id="ai-meta"></div>
+              <div class="row-inline" style="margin-top:6px">
+                <select id="ai-preset" style="flex:1">
+                  <option value="">-- NOIRSHOT Prompt Preset --</option>
+                  <option value="blueprint">YouTube Video Blueprint (Titles + Hook + Outline)</option>
+                  <option value="short">45s YouTube Short Script (Visual Cues + Loop)</option>
+                  <option value="thumb">Thumbnail Copy &amp; Safe-Zone Layout (3-4 words)</option>
+                  <option value="srt">Polish Whisper SRT / Tanglish → Crisp English</option>
+                  <option value="vo">Voiceover Punch-Up (Qwen3-TTS Ready)</option>
+                  <option value="community">Community Post + Poll</option>
+                </select>
+                <button class="btn" id="btn-apply-preset" type="button">INSERT</button>
+              </div>
+              <div class="row-inline" style="margin-top:6px">
+                <textarea id="ai-prompt" rows="2" style="flex:1" placeholder="Continue this project chat..."></textarea>
+                <button class="btn primary" id="btn-run-ai">SEND</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-vault">
+          <div class="sec-head">
+            <h2>UNIFIED TOKEN &amp; CREDIT VAULT</h2>
+            <button class="btn primary" id="btn-refresh-usage">Refresh Usage</button>
+          </div>
+          <div class="kpi-grid" id="vault-kpis"></div>
+          <div class="split-2">
+            <div class="card"><div class="card-title">OPENCODE &amp; LOCAL OLLAMA BREAKDOWN</div><div id="vault-local" class="scroll-box muted">Click SYNC USAGE STATS.</div></div>
+            <div class="card"><div class="card-title">OPENROUTER CREDITS &amp; GOOGLE AGY</div><div id="vault-cloud" class="scroll-box muted">Click SYNC USAGE STATS.</div></div>
+          </div>
+        </section>
+
+        <section class="panel" id="tab-guide">
+          <div class="sec-head">
+            <div>
+              <h2>STUDIO QUICK GUIDE (NO TRAINING NEEDED)</h2>
+              <div class="muted" style="margin-top:3px">Plain-English reference for every creation tool, model setting, and output folder in NOIRSHOT Mission Control.</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-title">START HERE — 3 GOLDEN RULES</div>
+            <div class="grid-3">
+              <div class="guide-step">
+                <div class="guide-num">1. PICK &amp; QUEUE</div>
+                <div class="muted">Open <strong>02 // Create Studio</strong>, pick one of the 3 tabs, and switch models—recommended Size, Steps, and Guidance fill in automatically.</div>
+              </div>
+              <div class="guide-step">
+                <div class="guide-num">2. APPROVE &amp; RUN</div>
+                <div class="muted">Open <strong>01 // Jobs &amp; Outputs</strong> and click <strong>Approve</strong>. Only one GPU model runs at a time on your 16 GB RX 9060 XT, and VRAM clears automatically when finished.</div>
+              </div>
+              <div class="guide-step">
+                <div class="guide-num">3. PLAY &amp; EXPORT</div>
+                <div class="muted">Finished audio, images, and 3D <code>.glb</code> files appear in <strong>Latest Files</strong>. Click <strong>Open Folder</strong> to grab them for editing.</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="split-2">
+            <div class="card">
+              <div class="card-title">1. VOICE &amp; IMAGES (FROM TEXT)</div>
+              <ul class="guide-list">
+                <li><strong>Voice Script (1 line = 1 audio clip):</strong> Each line becomes a separate <code>.wav</code> file plus one loudness-normalized master (<code>-14 LUFS</code>) ready for Kdenlive.</li>
+                <li><strong>Image Descriptions (1 line = 1 picture):</strong> Leave Voice blank if you only want pictures, or leave Images blank if you only want voice.</li>
+                <li><strong>Z-Image Turbo (Fast):</strong> Best everyday model. Auto-sets <code>1024×1024</code>, <code>8 steps</code>, <code>Guidance 1.0</code>. Fast drafts and clean text.</li>
+                <li><strong>Qwen Image 2.1 Turbo (Quality):</strong> Best for sharper textures, lighting, and typography. Auto-sets <code>1536×1536</code>, <code>8 steps</code>, <code>Guidance 1.0</code>.</li>
+                <li><strong>Rule of thumb:</strong> Keep <strong>Steps at 8</strong> and <strong>Guidance at 1.0</strong> on both Turbo models—raising them makes images slower and over-saturated.</li>
+              </ul>
+            </div>
+
+            <div class="card">
+              <div class="card-title">2. TAMIL → ENGLISH DUB</div>
+              <ul class="guide-list">
+                <li>Click <strong>Find Clips</strong> to scan your <code>Shared1</code> drive for recent OBS <code>.mkv</code> / <code>.mp4</code> recordings, then select your video.</li>
+                <li><strong>Checked ("Also Generate English Voice Dub"):</strong> Creates timed English subtitles (<code>.srt</code> + styled <code>.ass</code>) <em>and</em> a cloned English voice track.</li>
+                <li><strong>Unchecked:</strong> Creates English subtitles only and skips voice generation (faster).</li>
+                <li>All settings run automatically—no steps or guidance needed.</li>
+              </ul>
+            </div>
+
+            <div class="card">
+              <div class="card-title">3. 3D MODELS (.GLB EXPORT)</div>
+              <ul class="guide-list">
+                <li><strong>From 1 Front Picture (Recommended):</strong> Use a centered, clear front photo. Background removal and Blender cleanup run automatically.</li>
+                <li><strong>From a Text Description:</strong> Generates a clean white-background front picture via SD.Next first, then builds the 3D model.</li>
+                <li><strong>From a 3×3 Grid of Props:</strong> Auto-switches to <code>5k faces</code> and <code>Static Model</code>, splitting the sheet into game-ready LOD props.</li>
+                <li><strong>Mesh Detail:</strong> <code>5k</code> = small props · <code>20k</code> = standard game/video character · <code>50k</code> = hero close-up.</li>
+                <li><strong>Open Full 3D Studio:</strong> Launches interactive AssetFurnace (<code>:8777</code>) after clearing VRAM for manual spot-fixes or visual inspection.</li>
+              </ul>
+            </div>
+          </div>
+
+          
+          <div class="card" id="guide-profiles-card">
+            <div class="card-title">STUDIO MODES: SPEED vs BALANCED vs PERFORMANCE</div>
+            <table>
+              <tr><th>Mode</th><th>Best For</th><th>Images</th><th>3D Models</th><th>Local Chat</th></tr>
+              <tr>
+                <td><strong style="color:#34d399">⚡ Speed</strong></td>
+                <td>Fast drafts, prompt testing, smallest disk footprint</td>
+                <td>Z-Image Turbo · 1024px · 8 steps</td>
+                <td>1024 res · 5k faces · 512px tex · Fast</td>
+                <td>Gemma 4 26B (Fast)</td>
+              </tr>
+              <tr>
+                <td><strong style="color:#60a5fa">⚖ Balanced</strong></td>
+                <td>Everyday YouTube/Shorts production (recommended)</td>
+                <td>Z-Image Turbo · 1024px · 8 steps</td>
+                <td>1024 res · 20k faces · 1024px tex · Auto</td>
+                <td>Gemma 4 26B (Warm)</td>
+              </tr>
+              <tr>
+                <td><strong style="color:#c084fc">✦ Performance</strong></td>
+                <td>Hero thumbnails, showcase 3D assets, deep reasoning</td>
+                <td>Qwen 2.1 Turbo · 1536px · 8 steps</td>
+                <td>1536 res · 50k faces · 2048px tex · Rebuild</td>
+                <td>Qwen 4 35B (Deep)</td>
+              </tr>
+            </table>
+          </div>
+
+          <div class="card">
+            <div class="card-title">SETTINGS DECODER (PLAIN ENGLISH)</div>
+            <table>
+              <tr><th>Setting</th><th>What It Means</th><th>Beginner Tip</th></tr>
+              <tr><td><strong>Folder Name</strong></td><td>Creates a dated folder under <code>/mnt/ai_data/outputs/projects/</code> (e.g. <code>noirshot_dec1626</code>)</td><td>Use short names like <code>ep04-intro</code> or <code>cyber-desk</code> (no spaces needed).</td></tr>
+              <tr><td><strong>Steps</strong></td><td>How many refinement passes the AI runs</td><td>Use the auto-filled value: <code>8</code> for Turbo images.</td></tr>
+              <tr><td><strong>Guidance (CFG)</strong></td><td>How strictly the AI follows your text prompt</td><td>Keep <code>1.0</code> for Turbo images.</td></tr>
+              <tr><td><strong>Seed</strong></td><td>Starting random pattern number</td><td>Keep <code>42</code> to compare two models fairly; change it to get a different variation.</td></tr>
+              <tr><td><strong>Confirm Before Running</strong></td><td>Holds the job in Tab 01 at 0 VRAM until you click Approve</td><td>Keep checked so you never interrupt an active render or Ollama chat.</td></tr>
+              <tr><td><strong>Clear VRAM (Top Bar)</strong></td><td>Unloads Ollama, SD.Next, Voice, and 3D cleanly to 0 VRAM</td><td>Click anytime VRAM in the top bar looks high before starting a new job.</td></tr>
+            </table>
+          </div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

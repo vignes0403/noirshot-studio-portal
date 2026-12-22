@@ -1,0 +1,72 @@
+# NOIRSHOT Studio — Live State Index
+- **Host:** `noirshot-ai` (LAN `192.168.1.14`) | Ubuntu 24.04.5 LTS (Core) / Windows 11 (Backup)
+- **Compute:** Ryzen 7 5700X | 32 GB RAM | RX 9060 XT 16 GB VRAM (ROCm 7.14, PyTorch 2.15.0+rocm7.14)
+- **Agents:** `opencode` (Primary core tasks) | `agy` / Gemini (Backup)
+- **Last Updated:** 2026-12-17
+
+## Quick Navigation Index
+- **Sections:** [1. Paths](#1-paths-ground-truth) · [2. Models](#2-models-active-vs-retired) · [3. Work in Progress](#3-work-in-progress-active-branches) · [4. Completed](#4-completed-verified-milestones)
+- **Branches:** [Phase 1: Studio Switching](branches/phase1-studio-switching.md) · [Phase 2: Chained Production](branches/phase2-chained-production.md) · [Branch Template](branches/_TEMPLATE.md)
+- **Resume & Rules:** [RESUME.md](RESUME.md) · [AGENTS.md (Rulebook)](AGENTS.md) · [audit.sh](audit.sh)
+
+---
+
+## 1. Paths (Ground Truth)
+| Component | Exact Path / Endpoint | Status |
+| :--- | :--- | :--- |
+| Root OS SSD | `/` (ext4 — OS, binaries, Ollama models; no large caches) | VERIFIED |
+| AI Data Partition | `/mnt/ai_data` (ext4 — venvs, apps, active projects) | VERIFIED |
+| Shared Model Vault | `/media/vigneswaran-m/Shared1` (`/dev/sda2`, NTFS3 rw — weights only, never venvs) | VERIFIED |
+| **Docs Repo Root** | `/home/vigneswaran-m/agent-workspace/studio-docs` | VERIFIED |
+| **Master Index File** | `/home/vigneswaran-m/agent-workspace/studio-docs/STUDIO_STATE.md` | VERIFIED |
+| **Branches Folder** | `/home/vigneswaran-m/agent-workspace/studio-docs/branches/` | VERIFIED |
+| **Quick Resume Pointer** | `/home/vigneswaran-m/agent-workspace/studio-docs/RESUME.md` (auto-loaded by `opencode`) | VERIFIED |
+| **Global Agent Wiring** | `/home/vigneswaran-m/agent-workspace/studio-docs/AGENTS.md` (symlinked to `~/.config/opencode/` & `~/.gemini/`) · `~/.config/opencode/{opencode.jsonc,plugins/doc-audit.js}` | VERIFIED |
+| **Docs Desktop Shortcut** | `/home/vigneswaran-m/Desktop/NOIRSHOT-Docs.desktop` (`open-docs.sh`) | VERIFIED |
+| SD.Next (Image) | `/mnt/ai_data/environments/sdnext/app` · `http://127.0.0.1:7860` (`./webui.sh --use-rocm --debug --listen --api`) | VERIFIED |
+| AssetFurnace (3D) | `/mnt/ai_data/apps/assetfurnace` · `http://127.0.0.1:8777` (`./lab`) · Blender 5.3.0 `/home/vigneswaran-m/Applications/blender-5.3.0-linux-x64/blender` | VERIFIED |
+| Voice Studio (Qwen3-TTS) | `/mnt/ai_data/environments/qwen3-tts` · `/mnt/ai_data/agents/voice_studio.py` · Mic `plughw:1,0` · Port: `:7861` | VERIFIED |
+| Ollama (Local LLM) | `http://127.0.0.1:11434` · `/mnt/ai_data/models/ollama` | VERIFIED |
+| Open WebUI | Docker `http://localhost:8080` (`192.168.1.14:8080`) | VERIFIED |
+| n8n + Python Assistant | Docker `http://127.0.0.1:5678` · `/mnt/ai_data/agents/ubuntu-assistant` (`http://172.17.0.1:8000/assistant`) | VERIFIED |
+| Studio Switcher Infra | `UNVERIFIED` (update path once infra flow finalizes) | UNVERIFIED |
+
+## 2. Models (Active vs. Retired)
+| Workload | Role | Active Model / Exact Shared1 Path |
+| :--- | :--- | :--- |
+| Image | Everyday / Mid | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (`Shared1/AI-Models/SDNext/Diffusers/`) |
+| Image | Quality | `OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit` (`Shared1/AI-Models/SDNext/Diffusers/`) |
+| 3D | Mesh / Matte / Detail | Pixal3D C++ (`Shared1/AI_Models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`Shared1/AI_Models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
+| Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak (`Shared1/AI_Models/Indic-Speak`) |
+| LLM (Local) | Everyday+Vision / Complex | `gemma4:26b-a4b-it-qat` (15 GB, 60.38 tok/s, 97% GPU / 3% CPU) · `qwen4:35b-a3b-q4_K_M` (36 GB, 34.96 tok/s, 4.42/5) |
+| LLM (Cloud) | Zero-VRAM Infra | OpenCode Free (`DeepSeek V4.1 Flash Free`, `Hy4 flash Free`) · OpenRouter (`$10` loaded, `$7` key cap, `1,000 :free/day`) |
+
+- **Retired / Dropped (Do Not Re-Suggest):** ComfyUI (removed), Chatterbox (venv + 3.0 GB NTFS removed), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
+
+## 3. Work in Progress (Active Branches)
+| Branch Sheet | Scope | Status | Immediate Next Step |
+| :--- | :--- | :--- | :--- |
+| [phase1-studio-switching.md](branches/phase1-studio-switching.md) | Non-root GPU switching & desktop/menu launchers | IN PROGRESS | Record verified launcher paths/ports once infra flow completes |
+| [phase2-chained-production.md](branches/phase2-chained-production.md) | Multi-step chained content pipelines (`n8n` + Python + tools) | PLANNED | Define first chained pipeline after Phase 1 switching stabilizes |
+
+## 4. Completed (Verified Milestones)
+- **2026-12-08 | 3D Pipeline:** AssetFurnace Pixal3D + BiRefNet-lite + Blender 5.3.0 verified (`output/finish/..._20k.glb` & transparent PNG render).
+- **2026-12-09 | Local LLM + Diagnostics:** `gpt-oss:20b`, `qwen4:35b-a3b-q4_K_M`, Open WebUI, and n8n -> Python diagnostic pipeline verified end-to-end.
+- **2026-12-11 | Image Lineup & Cleanup:** Z-Image Turbo & Qwen Image 2.1 Turbo cached on `Shared1/AI-Models/SDNext/Diffusers/`; 88 orphaned WAN blobs (55.04 GB) + Chatterbox NTFS (3.0 GB) cleared.
+- **2026-12-13 | Documentation Flow:** Option B index + branches, Desktop shortcut, and global `opencode` + `agy` resume-first auto-audit verified at `/home/vigneswaran-m/agent-workspace/studio-docs`.
+
+- **Master Studio Switcher:** `/home/vigneswaran-m/.local/bin/studio` (`image|voice|3d|llm|free|status|new`, non-root, `Shared1` pre-flight verified 2026-12-13)
+
+- **Voice Cloning (Qwen3-TTS — COMPLETED 2026-12-13):** `Qwen/Qwen3-TTS-12Hz-1.7B-Base` at `/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`; reference clip `/mnt/ai_data/models/qwen3-tts/voice_refs/vignes_ref.wav` (10s, 24 kHz mono, -3 dB norm, peak 0.564); verified on RX 9060 XT (12.1s load, 10.16s clip in 33.85s); removed unused `custom_voice` from `Shared1`.
+
+- **Voice Studio UI (`:7861` — COMPLETED 2026-12-13):** Upgraded `/mnt/ai_data/agents/voice_studio.py` with automatic RX 9060 XT VRAM hot-swapping between `Qwen3-TTS-12Hz-1.7B-Base` (English clone, `/mnt/ai_data/models/qwen3-tts`) and `Indic-Speak` (Tamil/Tanglish, `Shared1`). Verified 5.4s hot-load and 8.72s WAV render in UI.
+
+- **Offline Subtitles (Whisper large-v3 — COMPLETED 2026-12-13):** `openai/whisper-large-v3` cached at `/mnt/ai_data/models/whisper-large-v3` via `/mnt/ai_data/agents/tamil_to_en_srt.py` (native ROCm `float16` + SDPA, `--num-beams 5`, `--offline` mode); verified 10s live Tamil mic input -> English `.srt` in 6.5s.
+
+- **Phase 2 Chained Production & Control Plane (COMPLETED 2026-12-13):** Isolated 0-VRAM `/mnt/ai_data/environments/studio-control` (`studio control`) running FastAPI + Streamable HTTP MCP (`:8000/mcp`), serialized SQLite worker (`jobs.sqlite`), and Gradio Producer Board (`:7862`) with `[y/N]` approval gates, model pickers (`Z-Image Turbo` / `Qwen Image 2.1` / `gemma4` / `qwen4`), and single-take re-rolls. Verified `phase2-smoke` (`job_9a4221db84`) end-to-end with clean VRAM release (450.8 MB idle).
+
+- **Mission Control Cockpit, Hardware Telemetry & Token Vault (COMPLETED 2026-12-14):** Deployed custom Obsidian/Electric-Blue SPA at `http://127.0.0.1:8000/ui/` (`web/{index.html,style.css,app.js}`), sub-ms `/diagnostics/live` stream (CPU/GPU/VRAM/GTT/temps + `drivetemp` SATA SSDs), per-stage/job timing in `jobs.sqlite`, `/usage` unified token tracker (Ollama, read-only `opencode.db`, OpenRouter, passive AGY), and `/catalog/live` (OpenRouter `:free` + `opencode v2.5.1`).
+- **2026-12-15 | Mission Control & 3D Integration:** Added Workflow D (AssetFurnace 3D), Create Studio sub-tabs (Voice & Images, Tamil Dub, Video Generator, 3D Models), Speed/Balanced/Performance presets, 4 themes, 3 HiDPI charts + all-SSD thermals, full-height Local Chat, 07 // Quick Guide, and retired :7862 board.
+- **2026-12-16 | Production Freeze & Full E2E Verification (`stable-baseline-dec1626`):** Retired local Video/GIF (moved online); fixed `/projects/latest` (HTTP 500) & `/favicon.ico` (HTTP 404); switched project folders to `<slug>_<monDDYY>` (e.g. `verify-3d_dec1626`); added Qwen3-TTS `x_vector_only` auto-fallback, `I2L_BLENDER` + `--skip-paint` for Blender 5.3.0 Linux/ROCm finishing, and restored Qwen Image 2.1 Turbo (`0` broken symlinks). Verified Local Chat, Voice+Image, 3D GLB, and offline Whisper Tamil Dub pre-flight.
+- **2026-12-16 | Recommended & Optional Polish Applied:** Added cached `RealESRGAN_x4plus.pth` front-image pre-upscale before `Pixal3D`, 5-minute `SD.Next` warm-hold timer (auto-cancels on `studio free`), `vignes_ref.txt` sidecar loader for `Qwen3-TTS`, `f3d` native `.glb` viewer, and Blender 5.3.0 `BLENDER_EEVEE` + mipmap cache settings.
+- **2026-12-17 | Efficiency & Cleanup Pass:** Added sysfs path caching + `0.35s` coalescing lock to `get_live_metrics()` and direct sysfs `get_vram_used_mb_fast()` (`0.44 ms`, no `amd-smi` subprocess); cached `/diagnostics/ssd-thermals` (`1.5s`), hoisted `/jobs/active-live` imports/regex, removed duplicate `run_local_llm()` & shadowed `get_storage_status()`, fixed stale Video guide table in `web/index.html`, and paused hidden/off-tab polling & canvas redraws in `web/app.js`.

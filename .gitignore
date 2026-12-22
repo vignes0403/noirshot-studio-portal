@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+*.bak*
+*.sqlite*
+*.db
+*.env
+.env*
+usage.env
+config/
+.backups/
+logs/
+output/
+*.log
+.venv/
+venv/

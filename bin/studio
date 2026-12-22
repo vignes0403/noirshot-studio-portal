@@ -1,0 +1,175 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SHARED_MOUNT="/media/vigneswaran-m/Shared1"
+PROJECTS_ROOT="/mnt/ai_data/outputs/projects"
+LOG_DIR="/tmp/noirshot-studio"
+mkdir -p "$LOG_DIR" "$PROJECTS_ROOT"
+
+SDNEXT_DIR="/mnt/ai_data/environments/sdnext/app"
+VOICE_PY="/mnt/ai_data/environments/qwen3-tts/bin/python"
+VOICE_SCRIPT="/mnt/ai_data/agents/voice_studio.py"
+AF_DIR="/mnt/ai_data/apps/assetfurnace"
+CONTROL_PY="/mnt/ai_data/environments/studio-control/bin/python"
+CONTROL_UVICORN="/mnt/ai_data/environments/studio-control/bin/uvicorn"
+ASSISTANT_DIR="/mnt/ai_data/agents/ubuntu-assistant"
+BOARD_SCRIPT="/mnt/ai_data/agents/studio_board.py"
+
+check_shared1() {
+  if ! mountpoint -q "$SHARED_MOUNT"; then
+    echo "ERROR: $SHARED_MOUNT is NOT mounted. Mount Shared1 before launching GPU apps." >&2
+    exit 1
+  fi
+}
+
+stop_pattern() {
+  local label="$1" pattern="$2"
+  if pgrep -f "$pattern" >/dev/null 2>&1; then
+    echo "Stopping $label..."
+    pkill -TERM -f "$pattern" 2>/dev/null || true
+    for _ in 1 2 3 4 5; do
+      pgrep -f "$pattern" >/dev/null 2>&1 || break
+      sleep 1
+    done
+    if pgrep -f "$pattern" >/dev/null 2>&1; then
+      pkill -KILL -f "$pattern" 2>/dev/null || true
+    fi
+  fi
+}
+
+unload_ollama() {
+  if command -v ollama >/dev/null 2>&1; then
+    local models
+    models=$(ollama ps 2>/dev/null | awk 'NR>1 && $1 != "" {print $1}')
+    if [[ -n "$models" ]]; then
+      echo "Unloading Ollama models from VRAM..."
+      while IFS= read -r m; do
+        [[ -n "$m" ]] && ollama stop "$m" >/dev/null 2>&1 || true
+      done <<< "$models"
+    fi
+  fi
+}
+
+show_vram() {
+  if command -v rocm-smi >/dev/null 2>&1; then
+    rocm-smi --showmeminfo vram 2>/dev/null | grep -E "VRAM Total" || true
+  elif [[ -r /sys/class/drm/card0/device/mem_info_vram_used ]]; then
+    local used total
+    used=$(cat /sys/class/drm/card0/device/mem_info_vram_used)
+    total=$(cat /sys/class/drm/card0/device/mem_info_vram_total)
+    printf "VRAM Used: %.2f / %.2f GiB\n" "$(awk "BEGIN{print $used/1073741824}")" "$(awk "BEGIN{print $total/1073741824}")"
+  fi
+}
+
+free_gpu() {
+  stop_pattern "SD.Next" "[s]dnext/app|[l]aunch\.py.*--use-rocm"
+  stop_pattern "Voice Studio" "[v]oice_studio\.py"
+  stop_pattern "AssetFurnace" "[v]iewer/serve\.py"
+  unload_ollama
+  sleep 1
+  echo "GPU handoff complete."
+  show_vram
+}
+
+wait_port() {
+  local port="$1" label="$2" url="$3" log="$4"
+  echo "Waiting for $label on :$port (log: $log)..."
+  for _ in $(seq 1 45); do
+    if ss -ltn 2>/dev/null | grep -q ":${port} "; then
+      echo "READY: $label -> $url"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Still starting in background. Tail log with: tail -f $log"
+}
+
+case "${1:-status}" in
+  free)
+    free_gpu
+    ;;
+  image)
+    check_shared1
+    free_gpu
+    nohup bash -c "cd '$SDNEXT_DIR' && exec ./webui.sh --use-rocm --debug --listen --api" \
+      >"$LOG_DIR/sdnext.log" 2>&1 &
+    wait_port 7860 "SD.Next" "http://127.0.0.1:7860/" "$LOG_DIR/sdnext.log"
+    ;;
+  voice)
+    check_shared1
+    free_gpu
+    nohup "$VOICE_PY" "$VOICE_SCRIPT" >"$LOG_DIR/voice.log" 2>&1 &
+    wait_port 7861 "Voice Studio" "http://127.0.0.1:7861/" "$LOG_DIR/voice.log"
+    ;;
+  3d)
+    check_shared1
+    free_gpu
+    nohup "$AF_DIR/lab" --no-browser >"$LOG_DIR/assetfurnace.log" 2>&1 &
+    wait_port 8777 "AssetFurnace" "http://127.0.0.1:8777/viewer/studio.html" "$LOG_DIR/assetfurnace.log"
+    ;;
+  llm)
+    free_gpu
+    model="gemma4:26b-a4b-it-qat"
+    [[ "${2:-}" == "qwen" ]] && model="qwen4:35b-a3b-q4_K_M"
+    echo "GPU free for Ollama ($model). Open WebUI: http://127.0.0.1:8080"
+    ollama ps
+    ;;
+  new)
+    slug="${2:-session}"
+    slug=$(echo "$slug" | tr '[:upper:] ' '[:lower:]-' | tr -cd 'a-z0-9_-')
+    dir="$PROJECTS_ROOT/$(date +%F)_${slug}"
+    mkdir -p "$dir"/{images,voice,3d,notes}
+    ln -sfn "$dir" "$PROJECTS_ROOT/latest"
+    echo "Project ready : $dir"
+    echo "Latest symlink: $PROJECTS_ROOT/latest -> $dir"
+    ;;
+  control)
+    if ! ss -ltn 2>/dev/null | grep -q ":8000 "; then
+      nohup env PYTHONPATH="$ASSISTANT_DIR" "$CONTROL_UVICORN" tools.api:app --host 0.0.0.0 --port 8000 >"$LOG_DIR/control-api.log" 2>&1 &
+      wait_port 8000 "Studio Control API + MCP" "http://127.0.0.1:8000/health" "$LOG_DIR/control-api.log"
+    else
+      echo "ALREADY RUNNING: Studio Control API (:8000)"
+    fi
+    if ! ss -ltn 2>/dev/null | grep -q ":7862 "; then
+      : # retired legacy :7862
+      : # retired legacy :7862
+    else
+      echo "ALREADY RUNNING: Producer Board (:7862)"
+    fi
+    ;;
+  control-stop)
+    stop_pattern "Studio Control API" "[u]vicorn.*tools\.api:app"
+    stop_pattern "Producer Board" "[s]tudio_board\.py"
+    ;;
+  status)
+    echo "=== NOIRSHOT STUDIO STATUS ==="
+    if mountpoint -q "$SHARED_MOUNT"; then
+      echo "Shared1 : MOUNTED ($SHARED_MOUNT)"
+    else
+      echo "Shared1 : NOT MOUNTED"
+    fi
+    echo "--- Active Studio Ports ---"
+    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8777|11434|8080|5678) " || echo "No studio ports listening"
+    echo "--- Ollama Loaded ---"
+    ollama ps 2>/dev/null || true
+    echo "--- Latest Project ---"
+    ls -ld "$PROJECTS_ROOT/latest" 2>/dev/null || echo "None yet (run: studio new <slug>)"
+    echo "--- VRAM ---"
+    show_vram
+    ;;
+  *)
+    cat <<USAGE
+Usage: studio <command>
+  studio status            Show Shared1 mount, ports, Ollama, VRAM, latest project
+  studio free              Stop all heavy GPU apps & unload Ollama models
+  studio image             Free GPU + launch SD.Next (:7860)
+  studio voice             Free GPU + launch Voice Studio (:7861)
+  studio 3d                Free GPU + launch AssetFurnace (:8777)
+  studio llm [gemma|qwen]  Free GPU for Ollama (:11434) / Open WebUI (:8080)
+  studio control           Start 0-VRAM Control API (:8000 + /mcp) & Producer Board (:7862)
+  studio control-stop      Stop Control API & Producer Board
+  studio new <slug>        Create /mnt/ai_data/outputs/projects/YYYY-MM-DD_<slug>
+USAGE
+    exit 1
+    ;;
+esac

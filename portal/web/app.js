@@ -1,0 +1,2168 @@
+const $ = (id) => document.getElementById(id);
+const api = async (path, opts = {}) => {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || `HTTP ${r.status}`);
+  return data;
+};
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+let liveTimer = null;
+const liveHist = [];
+let cachedCat = null;
+let selectedJobId = null;
+
+// Navigation
+document.querySelectorAll(".nav-btn").forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
+    btn.classList.add("active");
+    $(`tab-${btn.dataset.tab}`).classList.add("active");
+    const tab = btn.dataset.tab;
+    if (tab === "deck") {
+      if (typeof loadJobs === "function") loadJobs();
+      if (typeof loadLatestOutputs === "function") loadLatestOutputs();
+    }
+    if (tab === "radar") {
+      $("btn-refresh-ov")?.onclick?.();
+    }
+    if (tab === "catalog") {
+      if (!cachedCat) loadCatalog(false);
+      if (typeof cachedHandoffPrompt !== "undefined" && !cachedHandoffPrompt) $("btn-load-state")?.onclick?.();
+    }
+    if (tab === "vault") {
+      $("btn-refresh-usage")?.onclick?.();
+    }
+  };
+});
+
+// SVG Gauge helper
+function gaugeCard(label, pct, valText, sub, color) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const r = 34, c = 2 * Math.PI * r, off = c * (1 - p / 100);
+  return `<div class="gauge-card">
+    <svg width="86" height="86" viewBox="0 0 86 86">
+      <circle cx="43" cy="43" r="${r}" fill="none" stroke="rgba(127,147,171,0.18)" stroke-width="7"/>
+      <circle cx="43" cy="43" r="${r}" fill="none" stroke="${color}" stroke-width="7"
+        stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}"
+        stroke-linecap="round" transform="rotate(-90 43 43)"/>
+      <text x="43" y="47" text-anchor="middle" fill="#fff" font-size="13" font-family="monospace" font-weight="700">${Math.round(p)}%</text>
+    </svg>
+    <div class="gauge-val">${esc(valText)}</div>
+    <div class="gauge-sub">${esc(label)} · ${esc(sub)}</div>
+  </div>`;
+}
+
+function drawLiveChart() {
+  const cv = $("live-canvas");
+  if (!cv) return;
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(22,143,255,0.14)";
+  for (let i = 1; i <= 4; i++) {
+    const y = (H / 5) * i;
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  if (liveHist.length < 2) return;
+  const series = [
+    { key: "gpu_percent", max: 100, color: "#168fff", label: "GPU%" },
+    { key: "vram_pct", max: 100, color: "#00e5ff", label: "VRAM%" },
+    { key: "cpu_percent", max: 100, color: "#10b981", label: "CPU%" },
+    { key: "gpu_hotspot_c", max: 100, color: "#f59e0b", label: "GPU°C" },
+  ];
+  series.forEach((s, idx) => {
+    ctx.strokeStyle = s.color; ctx.lineWidth = 2; ctx.beginPath();
+    liveHist.forEach((pt, i) => {
+      const x = (i / Math.max(1, liveHist.length - 1)) * (W - 20) + 10;
+      const v = Math.max(0, Math.min(s.max, Number(pt[s.key]) || 0));
+      const y = H - 14 - (v / s.max) * (H - 32);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+    ctx.fillStyle = s.color; ctx.font = "12px monospace";
+    ctx.fillText(s.label, 14 + idx * 78, 16);
+  });
+}
+
+function applyLiveMetrics(m) {
+  if (!m) return;
+  const vramPct = (m.vram_used_gib / (m.vram_total_gib || 16)) * 100;
+  const ramPct = (m.ram_used_gib / (m.ram_total_gib || 32)) * 100;
+  m.vram_pct = vramPct;
+  liveHist.push(m);
+  if (liveHist.length > 60) liveHist.shift();
+  if ($("p-gpu")) $("p-gpu").textContent = `GPU ${Math.round(m.gpu_percent)}%`;
+  if ($("p-vram")) $("p-vram").textContent = `VRAM ${m.vram_used_gib.toFixed(2)}/${m.vram_total_gib.toFixed(0)}G`;
+  if ($("p-cpu")) $("p-cpu").textContent = `CPU ${m.cpu_percent.toFixed(0)}%`;
+  if ($("p-temp")) $("p-temp").textContent = `GPU ${m.gpu_edge_c ?? "-"}°C · CPU ${m.cpu_temp_c ?? "-"}°C`;
+
+  const radarActive = $("tab-radar")?.classList.contains("active");
+  if (radarActive) {
+    if ($("gauge-grid")) {
+      $("gauge-grid").innerHTML = [
+        gaugeCard("GPU LOAD", m.gpu_percent, `${m.gpu_power_w ?? "-"}W`, `${m.gpu_fan_rpm ?? 0} RPM`, "#168fff"),
+        gaugeCard("VRAM", vramPct, `${m.vram_used_gib.toFixed(2)} GiB`, `GTT ${m.gtt_used_gib.toFixed(2)}G`, "#00e5ff"),
+        gaugeCard("CPU", m.cpu_percent, `${m.cpu_temp_c ?? "-"} °C`, "Ryzen 7 5700X", "#10b981"),
+        gaugeCard("RAM", ramPct, `${m.ram_used_gib.toFixed(1)} / ${m.ram_total_gib.toFixed(0)}G`, "DDR4", "#a78bfa"),
+        gaugeCard("THERMALS", m.gpu_hotspot_c || 30, `${m.gpu_edge_c ?? "-"}/${m.gpu_hotspot_c ?? "-"}°C`, `SSD ${m.ssd_max_c ?? "-"}°C`, "#f59e0b"),
+      ].join("");
+    }
+    if (typeof window.drawLiveChart === "function") window.drawLiveChart();
+    else drawLiveChart();
+  }
+}
+window.applyLiveMetrics = applyLiveMetrics;
+
+async function pollLive(force = false) {
+  if (!force && document.hidden) return;
+  if (!force && window.__mcLiveActive && $("tab-radar")?.classList.contains("active")) return;
+  try {
+    const m = await api("/diagnostics/live");
+    applyLiveMetrics(m);
+  } catch (e) { console.error(e); }
+}
+
+$("live-switch").onchange = (e) => {
+  if (e.target.checked) { pollLive(true); liveTimer = setInterval(() => pollLive(false), 2500); }
+  else if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+};
+
+$("btn-free-vram").onclick = async () => {
+  $("btn-free-vram").textContent = "FREEING...";
+  try { await api("/studio/free", { method: "POST" }); await pollLive(true); }
+  finally { $("btn-free-vram").textContent = "FREE GPU VRAM"; }
+};
+
+// Jobs & Inspector
+async function loadJobs() {
+  const { jobs } = await api("/jobs?limit=25");
+  if (!jobs.length) { $("jobs-list").innerHTML = `<div class="card muted">No jobs queued yet.</div>`; return; }
+  $("jobs-list").innerHTML = jobs.map((j) => `
+    <div class="job-card ${j.id === selectedJobId ? "selected" : ""}" data-id="${esc(j.id)}">
+      <div class="job-top">
+        <strong>${esc(j.project_slug)} <span class="muted">(${esc(j.id)})</span></strong>
+        <span class="badge b-${esc(j.status)}">${esc(j.status)}</span>
+      </div>
+      <div class="muted" style="margin-top:4px">${esc(friendlyWorkflow(j.workflow))} · ${j.elapsed_s != null ? j.elapsed_s + "s" : "-"} · ${esc(j.updated_at)}</div>
+      <div class="stage-row">${(j.stages || []).map((s) => `<span class="stage-pill">${esc(s.stage_name)}: ${esc(s.status)}${s.elapsed_s != null ? " (" + s.elapsed_s + "s)" : ""}</span>`).join("")}</div>
+    </div>`).join("");
+  document.querySelectorAll(".job-card").forEach((el) => {
+    el.onclick = () => inspectJob(el.dataset.id);
+  });
+  if (selectedJobId) inspectJob(selectedJobId);
+}
+
+async function inspectJob(id) {
+  selectedJobId = id;
+  const [job, files] = await Promise.all([api(`/jobs/${id}`), api(`/jobs/${id}/files`)]);
+  const actions = `
+    <div class="row-inline" style="margin-bottom:10px">
+      ${job.status === "pending_approval" ? `<button class="btn ok" onclick="actJob('${id}','approve',true)">APPROVE [y]</button><button class="btn danger" onclick="actJob('${id}','approve',false)">REJECT [N]</button>` : ""}
+      ${(job.status === "failed" || job.status === "rejected") ? `<button class="btn primary" onclick="actJob('${id}','retry')">RETRY FAILED STAGES</button>` : ""}
+    </div>`;
+  const stages = `<table><tr><th>Stage</th><th>Status</th><th>VRAM MB</th><th>Time</th></tr>` +
+    (job.stages || []).map((s) => `<tr><td>${esc(s.stage_name)}</td><td>${esc(s.status)}</td><td>${s.vram_before_mb ?? "-"}→${s.vram_after_mb ?? "-"}</td><td>${s.elapsed_s != null ? s.elapsed_s + "s" : "-"}</td></tr>`).join("") + `</table>`;
+  const audioHtml = (files.audio || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><audio controls src="/media?path=${encodeURIComponent(f)}"></audio></div>`).join("");
+  const imgHtml = (files.images || []).map((f) => `<img class="preview-img" src="/media?path=${encodeURIComponent(f)}" />`).join("");
+  $("job-inspector").innerHTML = `<div class="card-title">${esc(job.project_slug)} // ${esc(job.status.toUpperCase())}</div>${actions}${stages}${job.error ? `<div class="status-msg" style="color:#fca5a5">ERR: ${esc(job.error)}</div>` : ""}${audioHtml}${imgHtml}`;
+}
+
+window.actJob = async (id, mode, approved) => {
+  if (mode === "approve") await api(`/jobs/${id}/approve`, { method: "POST", body: JSON.stringify({ approved, actor: "mission_control" }) });
+  else await api(`/jobs/${id}/retry`, { method: "POST" });
+  await loadJobs();
+};
+$("btn-refresh-jobs").onclick = loadJobs;
+
+// Workflows
+$("btn-submit-a").onclick = async () => {
+  const script_lines = $("wa-script").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  const still_prompts = $("wa-prompts").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  try {
+    const j = await api("/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        workflow: "script_to_assets", project_slug: $("wa-slug").value.trim(),
+        require_approval: $("wa-appr").checked,
+        payload: { script_lines, still_prompts, image_model: $("wa-model").value, width: +$("wa-w").value, height: +$("wa-h").value, steps: +$("wa-steps").value, cfg_scale: 1.0 },
+      }),
+    });
+    $("wa-msg").textContent = `QUEUED: ${j.id} (${j.status})`;
+    loadJobs();
+  } catch (e) { $("wa-msg").textContent = `ERR: ${e.message}`; }
+};
+
+$("btn-submit-b").onclick = async () => {
+  try {
+    const j = await api("/jobs", {
+      method: "POST",
+      body: JSON.stringify({
+        workflow: "tamil_video_to_dub", project_slug: $("wb-slug").value.trim(),
+        require_approval: $("wb-appr").checked,
+        payload: { input_media: $("wb-media").value.trim(), synthesize_dub: $("wb-dub").checked },
+      }),
+    });
+    $("wb-msg").textContent = `QUEUED: ${j.id} (${j.status})`;
+    loadJobs();
+  } catch (e) { $("wb-msg").textContent = `ERR: ${e.message}`; }
+};
+
+// System Overview
+$("btn-refresh-ov").onclick = async () => {
+  await pollLive();
+  const ov = await api("/diagnostics/overview");
+  const drives = ov.storage?.drives || [];
+  $("ov-drives").innerHTML = `<table><tr><th>Drive</th><th>Model</th><th>Bus</th><th>Size</th><th>Temp</th></tr>` +
+    drives.map((d) => `<tr><td>/dev/${esc(d.name)}</td><td>${esc(d.model)}</td><td>${esc(d.transport)}</td><td>${d.size_gb} GB</td><td>${d.temp_c != null ? d.temp_c + "°C" : "N/A"}</td></tr>`).join("") + `</table>`;
+  const mounts = ov.storage?.mounts || [];
+  const fans = (ov.thermals?.fans || []).map((f) => `${f.chip}/${f.label}: ${f.rpm} RPM`).join(" · ") || "GPU fan only";
+  $("ov-mounts").innerHTML = `<div class="muted" style="margin-bottom:8px">Fans: ${esc(fans)}</div><table><tr><th>Mount</th><th>Used / Total</th><th>Free</th></tr>` +
+    mounts.map((m) => `<tr><td>${esc(m.target)}</td><td>${m.mounted ? m.used_gb + " / " + m.size_gb + " GB" : "UNMOUNTED"}</td><td>${m.mounted ? m.avail_gb + " GB (" + m.used_percent + ")" : "-"}</td></tr>`).join("") + `</table>`;
+};
+
+// Model & Update Radar
+function renderCatalog() {
+  if (!cachedCat) return;
+  const q = $("cat-filter").value.trim().toLowerCase();
+  const fms = (cachedCat.openrouter?.free_models || []).filter((m) => !q || m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q));
+  $("cat-or").innerHTML = `<div class="muted" style="margin-bottom:8px">Synced: ${esc(cachedCat.updated_utc)} · ${cachedCat.openrouter?.free_count || 0} free models live</div>` +
+    `<table><tr><th>Model ID</th><th>Ctx</th><th>Added</th></tr>` +
+    fms.map((m) => `<tr><td>${esc(m.id)}</td><td>${Math.round((m.context_length || 0) / 1000)}K</td><td>${esc(m.created_date)}</td></tr>`).join("") + `</table>`;
+  const oc = cachedCat.opencode || {};
+  const ocModels = (oc.models || []).filter((m) => !q || m.toLowerCase().includes(q));
+  $("cat-oc").innerHTML = `<div class="muted" style="margin-bottom:8px">OpenCode: <strong>${esc(oc.version)}</strong> · MCP Linked: <strong>${oc.mcp_linked ? "YES" : "NO"}</strong> · Ollama: ${esc((cachedCat.local?.ollama_installed || []).join(", "))}</div>` +
+    `<table><tr><th>Configured OpenCode Model (${ocModels.length})</th></tr>` +
+    (ocModels.length ? ocModels.map((m) => `<tr><td>${esc(m)}</td></tr>`).join("") : `<tr><td class="muted">No matching OpenCode models</td></tr>`) + `</table>`;
+}
+async function loadCatalog(force) {
+  $("cat-or").textContent = "Fetching OpenRouter & OpenCode catalogs...";
+  cachedCat = await api(`/catalog/live?force=${force}`);
+  renderCatalog();
+}
+$("btn-refresh-cat").onclick = () => loadCatalog(true);
+$("cat-filter").oninput = renderCatalog;
+
+// Local AI Deck
+$("btn-run-ai").onclick = async () => {
+  $("ai-meta").textContent = "Running local inference...";
+  $("ai-out").textContent = "...";
+  try {
+    const r = await api("/reason", {
+      method: "POST",
+      body: JSON.stringify({ model: $("ai-model").value, system_prompt: $("ai-sys").value, prompt: $("ai-prompt").value, unload_after: $("ai-unload").checked }),
+    });
+    $("ai-meta").textContent = `${r.model} · ${r.elapsed_s}s · ${r.tok_per_sec} tok/s · Prompt ${r.prompt_tokens} / Out ${r.completion_tokens} tok · VRAM after: ${r.vram_used_mb} MB`;
+    $("ai-out").textContent = r.response;
+    pollLive();
+  } catch (e) { $("ai-meta").textContent = `ERR: ${e.message}`; }
+};
+
+// Token Vault
+$("btn-refresh-usage").onclick = async () => {
+  const u = await api("/usage");
+  const ol = u.local_ollama || {}, oc = u.opencode || {}, orr = u.openrouter || {}, agy = u.google_agy || {};
+  $("vault-kpis").innerHTML = [
+    `<div class="gauge-card"><div class="gauge-val">${(ol.last_7d?.total_tokens || 0).toLocaleString()}</div><div class="gauge-sub">OLLAMA 7D TOKENS (${ol.last_7d?.calls || 0} calls)</div></div>`,
+    `<div class="gauge-card"><div class="gauge-val">${(oc.totals?.all_tokens || 0).toLocaleString()}</div><div class="gauge-sub">OPENCODE TOTAL (${oc.totals?.sessions || 0} sessions)</div></div>`,
+    `<div class="gauge-card"><div class="gauge-val">${orr.credits ? "$" + orr.credits.balance_usd.toFixed(2) : (orr.status || "-").toUpperCase()}</div><div class="gauge-sub">OPENROUTER BALANCE</div></div>`,
+    `<div class="gauge-card"><div class="gauge-val">${orr.activity_30d ? orr.activity_30d.free_requests : "-"}</div><div class="gauge-sub">OPENROUTER 30D :FREE REQS</div></div>`,
+  ].join("");
+  $("vault-local").innerHTML = `<table><tr><th>Source / Model</th><th>Msgs/Calls</th><th>Total Tokens</th></tr>` +
+    (oc.by_model || []).slice(0, 12).map((m) => `<tr><td>OC: ${esc(m.model)}</td><td>${m.messages}</td><td>${m.total_tokens.toLocaleString()}</td></tr>`).join("") +
+    (ol.by_model || []).map((m) => `<tr><td>Local: ${esc(m.model)}</td><td>${m.calls}</td><td>${(m.total_tokens || 0).toLocaleString()}</td></tr>`).join("") + `</table>`;
+  const cr = orr.credits ? `Balance: $${orr.credits.balance_usd.toFixed(4)} (${orr.credits.free_daily_tier})` : (orr.management_key_note || orr.hint || orr.status);
+  $("vault-cloud").innerHTML = `<div class="muted" style="margin-bottom:8px">${esc(cr)}</div><div class="muted">${esc(agy.quota_note || "")}</div>` +
+    (orr.activity_30d?.free_by_model?.length ? `<table style="margin-top:10px"><tr><th>OpenRouter Free Model (30d)</th><th>Reqs</th><th>Tokens</th></tr>` +
+      orr.activity_30d.free_by_model.map((f) => `<tr><td>${esc(f.model)}</td><td>${f.requests}</td><td>${f.tokens.toLocaleString()}</td></tr>`).join("") + `</table>` : "");
+};
+
+// Initial boot
+pollLive();
+loadJobs();
+
+
+// --- 05 // LOCAL AI DECK: Projects, Chat Library & Pinned Memory ---
+let chatProjects = [], activeProjId = null, activeThreadId = null;
+
+async function loadChatProjects() {
+  const { projects } = await api("/chat/projects");
+  chatProjects = projects || [];
+  $("chat-proj").innerHTML = chatProjects.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
+  if (!activeProjId && chatProjects.length) activeProjId = chatProjects[0].id;
+  if (activeProjId) { $("chat-proj").value = activeProjId; selectProject(activeProjId); }
+}
+
+async function selectProject(pid) {
+  activeProjId = pid;
+  const p = chatProjects.find((x) => x.id === pid);
+  if (p) { $("chat-sys").value = p.system_prompt || ""; $("chat-mem").value = p.memory_notes || ""; }
+  const { threads } = await api(`/chat/projects/${pid}/threads`);
+  if (!threads.length) {
+    const nt = await api("/chat/threads", { method: "POST", body: JSON.stringify({ project_id: pid, title: "New Chat", model: $("ai-model").value }) });
+    threads.push(nt);
+  }
+  activeThreadId = threads[0].id;
+  renderThreads(threads);
+  loadMessages(activeThreadId);
+}
+
+function renderThreads(threads) {
+  $("chat-threads").innerHTML = threads.map((t) =>
+    `<div class="thread-item ${t.id === activeThreadId ? "active" : ""}" data-tid="${esc(t.id)}">${esc(t.title)}</div>`
+  ).join("");
+  document.querySelectorAll(".thread-item").forEach((el) => {
+    el.onclick = () => {
+      activeThreadId = el.dataset.tid;
+      document.querySelectorAll(".thread-item").forEach((x) => x.classList.toggle("active", x.dataset.tid === activeThreadId));
+      loadMessages(activeThreadId);
+    };
+  });
+}
+
+async function loadMessages(tid) {
+  const { messages } = await api(`/chat/threads/${tid}/messages`);
+  $("chat-stream").innerHTML = messages.length
+    ? messages.map((m) => `<div class="msg msg-${esc(m.role)}">${esc(m.content)}</div>`).join("")
+    : `<div class="muted">Thread ready. Send a message to start building local continuity.</div>`;
+  $("chat-stream").scrollTop = $("chat-stream").scrollHeight;
+}
+
+$("chat-proj").onchange = (e) => selectProject(e.target.value);
+$("btn-new-proj").onclick = async () => {
+  const name = prompt("New Project Name (e.g., Shorts Scripts, RX 9060 Benchmarks):");
+  if (!name) return;
+  const p = await api("/chat/projects", { method: "POST", body: JSON.stringify({ name, system_prompt: $("chat-sys").value, memory_notes: "" }) });
+  activeProjId = p.id;
+  await loadChatProjects();
+};
+$("btn-save-mem").onclick = async () => {
+  if (!activeProjId) return;
+  await api(`/chat/projects/${activeProjId}/memory`, { method: "POST", body: JSON.stringify({ system_prompt: $("chat-sys").value, memory_notes: $("chat-mem").value }) });
+  $("ai-meta").textContent = "Pinned project memory saved.";
+};
+$("btn-new-thread").onclick = async () => {
+  if (!activeProjId) return;
+  const nt = await api("/chat/threads", { method: "POST", body: JSON.stringify({ project_id: activeProjId, title: "New Chat", model: $("ai-model").value }) });
+  const { threads } = await api(`/chat/projects/${activeProjId}/threads`);
+  activeThreadId = nt.id;
+  renderThreads(threads);
+  loadMessages(activeThreadId);
+};
+$("btn-compress-mem").onclick = async () => {
+  if (!activeThreadId) return;
+  $("ai-meta").textContent = "Compressing chat into pinned project memory...";
+  const r = await api(`/chat/threads/${activeThreadId}/compress?model=${encodeURIComponent($("ai-model").value)}`, { method: "POST" });
+  $("chat-mem").value = r.memory_notes || "";
+  $("ai-meta").textContent = "Memory compressed & pinned.";
+};
+$("btn-run-ai").onclick = async () => {
+  const text = $("ai-prompt").value.trim();
+  if (!text || !activeThreadId) return;
+  $("ai-prompt").value = "";
+  $("ai-meta").textContent = "Generating local reply...";
+  try {
+    const r = await api(`/chat/threads/${activeThreadId}/send`, {
+      method: "POST",
+      body: JSON.stringify({ prompt: text, model: $("ai-model").value, unload_after: $("ai-unload").checked }),
+    });
+    $("ai-meta").textContent = `${r.model} · ${r.elapsed_s}s · ${r.tok_per_sec} tok/s · In ${r.prompt_tokens} / Out ${r.completion_tokens} tok · VRAM: ${r.vram_used_mb} MB`;
+    const { threads } = await api(`/chat/projects/${activeProjId}/threads`);
+    renderThreads(threads);
+    await loadMessages(activeThreadId);
+    pollLive();
+  } catch (e) { $("ai-meta").textContent = `ERR: ${e.message}`; }
+};
+loadChatProjects();
+
+
+// --- NOIRSHOT Prompt Presets (Tab 05) ---
+const NOIRSHOT_PRESETS = {
+  blueprint: "Topic: [TOPIC]\nGive me 3 high-CTR titles, a 3-word thumbnail concept, a 20-second hook script, and a 5-point outline with OBS/Kdenlive B-roll cues.",
+  short: "Turn this into a 45-second NOIRSHOT YouTube Short script with fast visual cues and a looping ending:\n[TOPIC]",
+  thumb: "Give 5 thumbnail text options (max 3-4 words each) and safe-zone layout notes (Obsidian #080B10, Electric Blue #168FFF, Soft Platinum #E4E8ED) for:\n[TOPIC]",
+  srt: "Clean up this raw Whisper transcript into crisp, natural English voiceover lines and clean SRT pacing without losing technical accuracy:\n\n[TOPIC]",
+  vo: "Rewrite this into punchy, natural spoken lines optimized for Qwen3-TTS voice cloning (short breath-friendly sentences, zero fluff):\n\n[TOPIC]",
+  community: "Write 2 engaging NOIRSHOT YouTube Community posts (1 poll, 1 behind-the-scenes update) about:\n[TOPIC]",
+};
+
+function applyNoirshotPreset() {
+  const sel = $("ai-preset");
+  const box = $("ai-prompt");
+  if (!sel || !box) return;
+  const key = sel.value;
+  if (!key || !NOIRSHOT_PRESETS[key]) return;
+  const cur = box.value.trim();
+  const isPreset = Object.values(NOIRSHOT_PRESETS).some((tpl) => cur === tpl);
+  const topic = (cur && !isPreset) ? cur : "[TOPIC]";
+  box.value = NOIRSHOT_PRESETS[key].replace("[TOPIC]", topic);
+  box.focus();
+}
+
+if ($("ai-preset")) $("ai-preset").onchange = applyNoirshotPreset;
+if ($("btn-apply-preset")) $("btn-apply-preset").onclick = applyNoirshotPreset;
+
+
+// --- Top HUD Storage & Partition Toggle ---
+async function refreshStorageDrawer() {
+  const box = $("storage-drawer");
+  box.innerHTML = `<div class="muted">Checking /, /mnt/ai_data, and Shared1...</div>`;
+  try {
+    const { partitions } = await api("/diagnostics/storage");
+    box.innerHTML = `<div class="kpi-grid">` + partitions.map((p) => {
+      const ok = p.mounted && (p.free_gb >= 15 || p.path.includes("Shared1"));
+      const badge = !p.mounted
+        ? `<span class="badge b-failed">UNMOUNTED</span>`
+        : `<span class="badge ${ok ? "b-completed" : "b-pending_approval"}">MOUNTED (${esc(p.mode)})</span>`;
+      const detail = p.mounted
+        ? `${p.free_gb} GB free / ${p.total_gb} GB (${p.used_pct}% used) · ${esc(p.device)} [${esc(p.fstype)}]`
+        : `${esc(p.path)} not mounted`;
+      return `<div class="gauge-card" style="align-items:flex-start;text-align:left;padding:10px 12px">
+        <div style="display:flex;justify-content:space-between;width:100%;align-items:center;gap:6px">
+          <strong style="font-size:0.78rem;color:#e4e8ed">${esc(p.label)}</strong>${badge}
+        </div>
+        <div class="gauge-sub" style="margin-top:6px">${detail}</div>
+      </div>`;
+    }).join("") + `</div>`;
+  } catch (e) {
+    box.innerHTML = `<div class="status-msg" style="color:#fca5a5">ERR: ${esc(e.message)}</div>`;
+  }
+}
+
+$("btn-storage-toggle").onclick = async () => {
+  const box = $("storage-drawer");
+  const open = box.style.display === "none";
+  box.style.display = open ? "block" : "none";
+  $("btn-storage-toggle").classList.toggle("primary", open);
+  if (open) await refreshStorageDrawer();
+};
+
+
+// --- HUD Dock & Storage/Cache Drawers ---
+let activeHudMode = null;
+
+async function copyText(txt, statusEl, okMsg) {
+  try {
+    await navigator.clipboard.writeText(txt);
+    if (statusEl) statusEl.textContent = okMsg;
+  } catch {
+    if (statusEl) statusEl.textContent = `Path: ${txt}`;
+  }
+}
+
+async function renderHudDrawer(mode) {
+  const box = $("hud-drawer");
+  if (activeHudMode === mode && box.style.display !== "none") {
+    box.style.display = "none";
+    activeHudMode = null;
+    $("btn-dock-toggle").classList.remove("primary");
+    $("btn-storage-toggle").classList.remove("primary");
+    return;
+  }
+  activeHudMode = mode;
+  box.style.display = "block";
+  $("btn-dock-toggle").classList.toggle("primary", mode === "dock");
+  $("btn-storage-toggle").classList.toggle("primary", mode === "storage");
+  box.innerHTML = `<div class="muted">Querying ${esc(mode)}...</div>`;
+
+  if (mode === "dock") {
+    const { services } = await api("/diagnostics/dock");
+    box.innerHTML = `<div class="kpi-grid">` + services.map((s) => `
+      <div class="gauge-card" style="align-items:flex-start;text-align:left;padding:10px 12px">
+        <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
+          <strong style="font-size:0.8rem;color:#e4e8ed">${esc(s.name)} :${s.port}</strong>
+          <span class="badge ${s.online ? "b-completed" : "b-failed"}">${s.online ? "ONLINE" : "OFFLINE"}</span>
+        </div>
+        <div class="gauge-sub" style="margin-top:6px">${s.online
+          ? `<a class="chip link-chip" href="${esc(s.url)}" target="_blank">OPEN :${s.port} ↗</a>`
+          : esc(s.hint)}</div>
+      </div>`).join("") + `</div>`;
+  } else {
+    const data = await api("/diagnostics/storage");
+    const parts = (data.partitions || []).map((p) => {
+      const ok = p.mounted && (p.free_gb >= 15 || p.path.includes("Shared1"));
+      const badge = !p.mounted ? `<span class="badge b-failed">UNMOUNTED</span>` : `<span class="badge ${ok ? "b-completed" : "b-pending_approval"}">MOUNTED (${esc(p.mode)})</span>`;
+      const detail = p.mounted ? `${p.free_gb} GB free / ${p.total_gb} GB (${p.used_pct}% used) · ${esc(p.device)} [${esc(p.fstype)}]` : `${esc(p.path)} not mounted`;
+      return `<div class="gauge-card" style="align-items:flex-start;text-align:left;padding:10px 12px">
+        <div style="display:flex;justify-content:space-between;width:100%;align-items:center"><strong style="font-size:0.78rem">${esc(p.label)}</strong>${badge}</div>
+        <div class="gauge-sub" style="margin-top:6px">${detail}</div>
+      </div>`;
+    }).join("");
+    const cacheStr = (data.caches || []).map((c) => `${c.name}: ${c.mb} MB`).join(" · ");
+    box.innerHTML = `<div class="kpi-grid">${parts}</div><div class="muted" style="margin-top:8px">Read-only caches (ROCm shader caches excluded): ${esc(cacheStr)}</div>`;
+  }
+}
+
+$("btn-dock-toggle").onclick = () => renderHudDrawer("dock");
+$("btn-storage-toggle").onclick = () => renderHudDrawer("storage");
+
+// --- Latest Project Output Drawer ---
+let latestProjectDir = "";
+async function loadLatestOutputs() {
+  const body = $("latest-body");
+  if (!body) return;
+  try {
+    const d = await api("/projects/latest");
+    if (!d.exists) { body.textContent = "No project outputs found yet."; return; }
+    latestProjectDir = d.project_dir;
+    const aud = (d.audio || []).map((f) => `<div style="margin-top:6px"><span class="muted">${esc(f.split("/").pop())}</span><audio controls src="/media?path=${encodeURIComponent(f)}"></audio></div>`).join("");
+    const imgs = (d.images || []).map((f) => `<img class="preview-img" style="max-height:170px;margin-right:8px" src="/media?path=${encodeURIComponent(f)}" />`).join("");
+    const subs = (d.subtitles || []).map((f) => `<span class="stage-pill">${esc(f.split("/").pop())}</span>`).join(" ");
+    const glbs = (d.models || []).map((f) => `<a class="btn" style="margin:6px 6px 0 0;display:inline-block" download href="/media?path=${encodeURIComponent(f)}">GLB: ${esc(f.split("/").pop())}</a>`).join("");
+    const provs = (d.provenance || []).map((f) => `<span class="stage-pill">${esc(f.split("/").pop())}</span>`).join(" ");
+    const vids = (d.videos || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><video controls playsinline style="max-height:240px;max-width:100%;border-radius:6px;margin-top:4px" src="/media?path=${encodeURIComponent(f)}"></video></div>`).join("");
+    body.innerHTML = `<div class="muted" style="margin-bottom:6px">Folder: <strong>${esc(d.project_dir)}</strong> ${subs} ${provs}</div>${glbs}${aud}${vids}<div>${imgs}</div>`;
+  } catch (e) { body.textContent = `ERR: ${e.message}`; }
+}
+if ($("btn-refresh-latest")) $("btn-refresh-latest").onclick = loadLatestOutputs;
+if ($("btn-copy-latest-path")) {
+  $("btn-copy-latest-path").onclick = async () => {
+    try {
+      await api("/projects/open-folder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: latestProjectDir || "" }),
+      });
+    } catch (e) {
+      alert(`Could not open folder: ${e.message || e}`);
+    }
+  };
+}
+loadLatestOutputs();
+
+// --- OBS Shared1 Clip Picker ---
+if ($("btn-scan-obs")) {
+  $("btn-scan-obs").onclick = async () => {
+    const sel = $("wb-obs-select");
+    sel.innerHTML = `<option value="">Scanning Shared1...</option>`;
+    const d = await api("/media/obs-clips");
+    if (!d.mounted || !d.clips.length) {
+      sel.innerHTML = `<option value="">${d.mounted ? "No .mkv/.mp4 clips found in Shared1" : "Shared1 not mounted"}</option>`;
+      return;
+    }
+    sel.innerHTML = d.clips.map((c) => `<option value="${esc(c.path)}">${esc(c.name)} (${c.size_mb} MB · ${esc(c.modified)})</option>`).join("");
+    $("wb-media").value = d.clips[0].path;
+  };
+  $("wb-obs-select").onchange = (e) => { if (e.target.value) $("wb-media").value = e.target.value; };
+}
+
+// --- STUDIO_STATE.md Quick-View & Handoff Prompt ---
+let cachedHandoffPrompt = "";
+if ($("btn-load-state")) {
+  $("btn-load-state").onclick = async () => {
+    $("state-msg").textContent = "Reading STUDIO_STATE.md...";
+    const d = await api("/docs/studio-state");
+    cachedHandoffPrompt = d.handoff_prompt || "";
+    $("state-viewer").textContent = d.state || "";
+    $("state-msg").textContent = "Loaded STUDIO_STATE.md.";
+  };
+}
+if ($("btn-copy-handoff")) {
+  $("btn-copy-handoff").onclick = async () => {
+    if (!cachedHandoffPrompt) {
+      const d = await api("/docs/studio-state");
+      cachedHandoffPrompt = d.handoff_prompt || "";
+      $("state-viewer").textContent = d.state || "";
+    }
+    await copyText(cachedHandoffPrompt, $("state-msg"), "Agent Handoff Prompt copied to clipboard.");
+  };
+}
+
+
+// --- Global Enter = Submit / Shift+Enter = Newline ---
+(() => {
+  const submitMap = {
+    "ai-prompt": "btn-run-ai",
+    "wa-slug": "btn-submit-a",
+    "wa-script": "btn-submit-a",
+    "wa-prompts": "btn-submit-a",
+    "wa-w": "btn-submit-a",
+    "wa-h": "btn-submit-a",
+    "wa-steps": "btn-submit-a",
+    "wa-cfg": "btn-submit-a",
+    "wb-slug": "btn-submit-b",
+    "wb-media": "btn-submit-b",
+    "wd-slug": "btn-submit-d",
+    "wd-front": "btn-submit-d",
+    "wd-back": "btn-submit-d",
+    "wd-prompt": "btn-submit-d",
+    "chat-sys": "btn-save-mem",
+    "chat-mem": "btn-save-mem",
+  };
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+    const el = e.target;
+    if (!el || !el.id || !(el.id in submitMap)) return;
+    const btn = document.getElementById(submitMap[el.id]);
+    if (!btn || btn.disabled) return;
+    e.preventDefault();
+    btn.click();
+  });
+})();
+
+
+
+
+
+// --- Workflow D: AssetFurnace 3D Integration ---
+async function refresh3DStatus() {
+  const el = $("wd-caps");
+  const libEl = $("wd-library");
+  if (el) {
+    try {
+      const s = await api("/3d/status");
+      const c = s.components || {};
+      el.textContent = [
+        s.online ? "3D: ONLINE (:8777)" : "3D: STANDBY (0 VRAM)",
+        c.pixal3d_sv?.ready ? `Pixal3D SV (${c.pixal3d_sv.gguf_files})` : "Pixal3D: Missing",
+        c.pixal3d_mv?.ready ? "Front+Back: Ready" : "Front+Back: SV Only",
+        c.blender_finish?.ready ? "Blender Finish: Ready" : "Blender: Missing",
+        c.skintokens_rig?.ready ? "SkinTokens: Ready" : "SkinTokens: Pending",
+      ].join(" · ");
+    } catch (e) {
+      el.textContent = "3D status unavailable";
+    }
+  }
+  if (libEl) {
+    try {
+      const lib = await api("/3d/library?limit=12");
+      const items = lib.items || [];
+      if (!items.length) {
+        libEl.textContent = "No GLB files in AssetFurnace output yet.";
+      } else {
+        libEl.innerHTML = items
+          .map((it) => `<a class="btn" style="margin:3px 6px 3px 0;display:inline-block" download href="/3d/file?path=${encodeURIComponent(it.rel_path)}">${esc(it.name)} (${esc(it.stage)} · ${it.size_mb} MB)</a>`)
+          .join("");
+      }
+    } catch (e) {
+      libEl.textContent = `Library unavailable: ${e.message}`;
+    }
+  }
+}
+refresh3DStatus();
+
+if ($("btn-refresh-3d")) $("btn-refresh-3d").onclick = refresh3DStatus;
+
+if ($("btn-launch-3d")) {
+  $("btn-launch-3d").onclick = async () => {
+    $("wd-msg").textContent = "Freeing 16 GB VRAM and launching AssetFurnace (:8777)...";
+    try {
+      const s = await api("/3d/launch", { method: "POST" });
+      refresh3DStatus();
+      $("wd-msg").textContent = `AssetFurnace active at ${s.url}`;
+      window.open(s.url, "_blank", "noopener");
+    } catch (e) {
+      $("wd-msg").textContent = `ERR: ${e.message}`;
+    }
+  };
+}
+
+if ($("btn-submit-d")) {
+  $("btn-submit-d").onclick = async () => {
+    try {
+      const mode = $("wd-mode").value;
+      const cleanup = $("wd-cleanup").value;
+      const rig = $("wd-rig").value;
+      const j = await api("/jobs", {
+        method: "POST",
+        body: JSON.stringify({
+          workflow: "image_or_prompt_to_3d",
+          project_slug: $("wd-slug").value.trim() || "asset3d-build",
+          require_approval: $("wd-appr").checked,
+          payload: {
+            input_image: mode === "prompt" ? "" : $("wd-front").value.trim(),
+            back_image: mode === "front_back" ? $("wd-back").value.trim() : "",
+            prompt: $("wd-prompt").value.trim(),
+            prop_sheet: mode === "prop_sheet",
+            resolution: Number($("wd-res").value || 1024),
+            seed: Number($("wd-seed").value || 42),
+            remove_bg: $("wd-bg").checked,
+            finish_mesh: cleanup !== "none",
+            pixel_match: $("wd-pm").checked,
+            target_faces: Number($("wd-faces").value || 20000),
+            target_height_m: Number($("wd-height").value || 1.8),
+            texture_size: Number($("wd-tex").value || 1024),
+            cleanup_mode: cleanup === "none" ? "auto" : cleanup,
+            upright: $("wd-upright").checked,
+            auto_rig: rig !== "none",
+            bone_names: rig === "unity" ? "unity" : "standard",
+            animation_move: $("wd-move").value,
+            in_place: $("wd-inplace").checked,
+            export_roblox: $("wd-roblox").checked,
+          },
+        }),
+      });
+      $("wd-msg").textContent = `Queued ${j.id} (${j.status}) → ${j.project_dir}`;
+      if (typeof loadJobs === "function") loadJobs();
+    } catch (e) {
+      $("wd-msg").textContent = `ERR: ${e.message}`;
+    }
+  };
+}
+
+
+// === CREATE STUDIO SUB-TABS ===
+function friendlyWorkflow(wf) {
+  const map = {
+    script_to_assets: "Voice & Images",
+    tamil_video_to_dub: "Tamil → English Dub",
+    text_or_image_to_video: "Video Generator",
+    image_or_prompt_to_3d: "3D Models",
+  };
+  return map[wf] || wf || "Job";
+}
+
+(() => {
+  const tabs = Array.from(document.querySelectorAll(".gen-tab"));
+  const panes = Array.from(document.querySelectorAll(".gen-pane"));
+  if (!tabs.length || !panes.length) return;
+
+  function activateGenTab(key) {
+    const target = document.getElementById(`gen-pane-${key}`);
+    if (!target) return;
+    tabs.forEach((b) => b.classList.toggle("active", b.dataset.gen === key));
+    panes.forEach((p) => p.classList.toggle("active", p.id === `gen-pane-${key}`));
+    try { localStorage.setItem("noirshot_create_subtab", key); } catch (_) {}
+    if (key === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
+  }
+
+  tabs.forEach((btn) => {
+    btn.addEventListener("click", () => activateGenTab(btn.dataset.gen));
+  });
+
+  let saved = "voice";
+  try { saved = localStorage.getItem("noirshot_create_subtab") || "voice"; } catch (_) {}
+  activateGenTab(document.getElementById(`gen-pane-${saved}`) ? saved : "voice");
+})();
+
+
+// === AUTO-POPULATE MODEL DEFAULTS (IMAGES / VIDEO / 3D) ===
+(() => {
+  const IMAGE_DEFAULTS = {
+    "Z-Image Turbo (Fast)": {
+      w: 1024, h: 1024, steps: 8, cfg: 1.0,
+      note: "Z-Image Turbo: 1024×1024 · 8 steps · Guidance 1.0 (fast baseline; higher steps/CFG can oversaturate).",
+    },
+    "Qwen Image 2.1 Turbo (Quality)": {
+      w: 1536, h: 1536, steps: 8, cfg: 1.0,
+      note: "Qwen Image 2.1 Turbo: 1536×1536 (16 GB VRAM sweet spot for native 2K) · fixed 8-step schedule · Guidance 1.0.",
+    },
+    "Keep Current SD.Next Model": {
+      keepSize: true, steps: 8, cfg: 1.0,
+      note: "Uses whichever checkpoint is already loaded in SD.Next without switching weights.",
+    },
+  };
+
+  
+
+  const MODE_3D_DEFAULTS = {
+    single: {
+      faces: "20000", tex: "1024", rig: null, bg: true, pm: true,
+      note: "Single Front Picture: 20k game-ready faces · 1024px texture · BiRefNet background removal + Blender cleanup ON.",
+    },
+    front_back: {
+      faces: "20000", tex: "1024", rig: null, bg: true, pm: true,
+      note: "Front + Back Pair: Uses multi-view if downloaded (automatically falls back to single front view if SV-only).",
+    },
+    prop_sheet: {
+      faces: "5000", tex: "1024", rig: "none", bg: true, pm: true,
+      note: "3×3 Prop Sheet: Auto-set to 5k faces per prop & Static Model (no rig) for clean multi-LOD splitting.",
+    },
+    prompt: {
+      faces: "20000", tex: "1024", rig: null, bg: true, pm: true,
+      note: "Text-to-3D: Generates a clean white-background front picture via SD.Next first, then converts it to a 20k-face GLB.",
+    },
+  };
+
+  function applyImagePreset(resetSizePreset) {
+    const sel = $("wa-model");
+    if (!sel) return;
+    const d = IMAGE_DEFAULTS[sel.value] || IMAGE_DEFAULTS["Z-Image Turbo (Fast)"];
+    if ($("wa-steps")) $("wa-steps").value = d.steps;
+    if ($("wa-cfg")) $("wa-cfg").value = d.cfg;
+    const sp = $("wa-size-preset");
+    if (resetSizePreset && sp) sp.value = "auto";
+    if (!d.keepSize && (!sp || sp.value === "auto")) {
+      if ($("wa-w")) $("wa-w").value = d.w;
+      if ($("wa-h")) $("wa-h").value = d.h;
+    }
+    if ($("wa-preset-note")) $("wa-preset-note").textContent = d.note;
+  }
+
+  if ($("wa-model")) {
+    $("wa-model").addEventListener("change", () => applyImagePreset(true));
+    applyImagePreset(false);
+  }
+
+  if ($("wa-size-preset")) {
+    $("wa-size-preset").addEventListener("change", () => {
+      const val = $("wa-size-preset").value;
+      if (val === "auto") {
+        applyImagePreset(false);
+        return;
+      }
+      const [w, h] = val.split("x").map(Number);
+      if (w && h) {
+        if ($("wa-w")) $("wa-w").value = w;
+        if ($("wa-h")) $("wa-h").value = h;
+      }
+    });
+  }
+
+  
+
+  
+
+  function apply3DPreset() {
+    const sel = $("wd-mode");
+    if (!sel) return;
+    const d = MODE_3D_DEFAULTS[sel.value] || MODE_3D_DEFAULTS.single;
+    if ($("wd-faces")) $("wd-faces").value = d.faces;
+    if ($("wd-tex")) $("wd-tex").value = d.tex;
+    if (d.rig !== null && $("wd-rig")) $("wd-rig").value = d.rig;
+    if ($("wd-bg")) $("wd-bg").checked = d.bg;
+    if ($("wd-pm")) $("wd-pm").checked = d.pm;
+    if ($("wd-preset-note")) $("wd-preset-note").textContent = d.note;
+  }
+
+  if ($("wd-mode")) {
+    $("wd-mode").addEventListener("change", apply3DPreset);
+    apply3DPreset();
+  }
+})();
+
+
+// === PORTAL V2: THEMES, HOME DASHBOARD, NEWS, SSD THERMALS, HIDPI CHARTS, CLOUD CHAT ===
+(() => {
+  // 1. 4-Theme Switcher (Extreme Dark, NOIRSHOT Dark, Light Dark, Daylight)
+  const themeSel = $("theme-select");
+  function applyTheme(name) {
+    const valid = ["extreme-dark", "obsidian", "light-dark", "daylight"];
+    const t = valid.includes(name) ? name : "obsidian";
+    document.documentElement.dataset.theme = t;
+    if (themeSel) themeSel.value = t;
+    try { localStorage.setItem("noirshot_theme", t); } catch (_) {}
+    if (typeof drawLiveChart === "function") drawLiveChart();
+  }
+  let savedTheme = "obsidian";
+  try { savedTheme = localStorage.getItem("noirshot_theme") || "obsidian"; } catch (_) {}
+  applyTheme(savedTheme);
+  if (themeSel) themeSel.addEventListener("change", () => applyTheme(themeSel.value));
+
+  // 2. Time-Aware Home Greeting & Quick Navigation
+  function updateGreeting() {
+    const g = $("home-greeting");
+    if (!g) return;
+    const hr = new Date().getHours();
+    const part = hr < 12 ? "Good morning" : hr < 17 ? "Good afternoon" : "Good evening";
+    g.innerHTML = `${part}, <span class="accent-name">Vignes</span>`;
+  }
+  updateGreeting();
+
+  function openTab(tabKey) {
+    const btn = document.querySelector(`.nav-btn[data-tab="${tabKey}"]`);
+    if (btn) btn.click();
+  }
+
+  if ($("btn-new-creation")) $("btn-new-creation").onclick = () => openTab("launch");
+  if ($("kpi-done")) $("kpi-done").onclick = () => $("latest-drawer")?.scrollIntoView({ behavior: "smooth" });
+  if ($("kpi-vram")) $("kpi-vram").onclick = () => openTab("radar");
+
+  document.querySelectorAll("[data-jump-gen]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.jumpGen;
+      openTab("launch");
+      const sub = document.querySelector(`.gen-tab[data-gen="${target}"]`);
+      if (sub) sub.click();
+    });
+  });
+
+  // 3. Workflow Mode Tag Helpers
+  function wfBadge(wf) {
+    const map = {
+      script_to_assets: ["Voice & Images", "wf-voice"],
+      tamil_video_to_dub: ["Tamil → English Dub", "wf-dub"],
+      text_or_image_to_video: ["Video Generator", "wf-video"],
+      image_or_prompt_to_3d: ["3D Models", "wf-3d"],
+    };
+    const [label, cls] = map[wf] || [wf || "Job", "wf-voice"];
+    return `<span class="wf-tag ${cls}">${esc(label)}</span>`;
+  }
+
+  // 4. Streamlined Job Queue with Filters, KPIs, Inline Actions & Collapsible Telemetry
+  let activeJobFilter = "all";
+  let lastJobsCache = [];
+
+  document.querySelectorAll("#job-filter-bar .f-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      activeJobFilter = chip.dataset.jfilter || "all";
+      document.querySelectorAll("#job-filter-bar .f-chip").forEach((c) => c.classList.toggle("active", c === chip));
+      renderJobsV2();
+    });
+  });
+
+  if ($("kpi-pending")) {
+    $("kpi-pending").onclick = () => {
+      activeJobFilter = "pending_approval";
+      document.querySelectorAll("#job-filter-bar .f-chip").forEach((c) =>
+        c.classList.toggle("active", c.dataset.jfilter === "pending_approval")
+      );
+      renderJobsV2();
+    };
+  }
+
+  window.openProjectFolder = async (path) => {
+    try {
+      await api("/projects/open-folder", {
+        method: "POST",
+        body: JSON.stringify({ path: path || "" }),
+      });
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  function renderJobsV2() {
+    const listEl = $("jobs-list");
+    if (!listEl) return;
+    const jobs = lastJobsCache || [];
+    const pendingOrActive = jobs.filter((j) => j.status === "pending_approval" || j.status === "running" || j.status === "queued").length;
+    const completed = jobs.filter((j) => j.status === "completed").length;
+    if ($("kpi-pending-val")) $("kpi-pending-val").textContent = String(pendingOrActive);
+    if ($("kpi-done-val")) $("kpi-done-val").textContent = String(completed);
+
+    const shown = jobs.filter((j) => {
+      if (activeJobFilter === "all") return true;
+      if (activeJobFilter === "running") return j.status === "running" || j.status === "queued";
+      return j.status === activeJobFilter;
+    });
+
+    if (!shown.length) {
+      listEl.innerHTML = `<div class="muted" style="padding:10px 4px">No jobs match "${esc(activeJobFilter)}". Click <strong>+ New Creation</strong> to start one.</div>`;
+      return;
+    }
+
+    listEl.innerHTML = shown.map((j) => `
+      <div class="job-card ${j.id === selectedJobId ? "selected" : ""}" data-id="${esc(j.id)}">
+        <div class="job-top">
+          <div class="row-inline" style="gap:7px">
+            ${wfBadge(j.workflow)}
+            <strong>${esc(j.project_slug)}</strong>
+          </div>
+          <span class="badge b-${esc(j.status)}">${esc(j.status.replace("_", " "))}</span>
+        </div>
+        <div class="muted" style="margin-top:5px;font-size:0.74rem">
+          ${j.elapsed_s != null ? `${j.elapsed_s}s` : "Ready"} · ${esc((j.updated_at || "").replace("T", " ").slice(0, 16))}
+        </div>
+        <div class="job-inline-actions">
+          ${j.status === "pending_approval"
+            ? `<button class="btn ok btn-xs" onclick="event.stopPropagation();actJob('${j.id}','approve',true)">Approve</button>
+               <button class="btn danger btn-xs" onclick="event.stopPropagation();actJob('${j.id}','approve',false)">Reject</button>`
+            : ""}
+          ${(j.status === "failed" || j.status === "rejected")
+            ? `<button class="btn primary btn-xs" onclick="event.stopPropagation();actJob('${j.id}','retry')">Retry</button>`
+            : ""}
+          <button class="btn btn-xs" onclick="event.stopPropagation();inspectJob('${j.id}')">Preview</button>
+          ${j.project_dir ? `<button class="btn btn-xs" onclick="event.stopPropagation();openProjectFolder('${esc(j.project_dir).replace(/'/g, "\\'")}')">Folder</button>` : ""}
+        </div>
+      </div>`).join("");
+
+    listEl.querySelectorAll(".job-card").forEach((el) => {
+      el.onclick = () => inspectJob(el.dataset.id);
+    });
+  }
+
+  window.loadJobs = async function loadJobsV2() {
+    try {
+      const { jobs } = await api("/jobs?limit=30");
+      lastJobsCache = jobs || [];
+      if (!selectedJobId && lastJobsCache.length) selectedJobId = lastJobsCache[0].id;
+      renderJobsV2();
+      if (selectedJobId) inspectJob(selectedJobId);
+    } catch (e) {
+      if ($("jobs-list")) $("jobs-list").innerHTML = `<div class="muted">ERR: ${esc(e.message)}</div>`;
+    }
+  };
+
+  window.inspectJob = async function inspectJobV2(id) {
+    selectedJobId = id;
+    document.querySelectorAll("#jobs-list .job-card").forEach((el) => el.classList.toggle("selected", el.dataset.id === id));
+    const box = $("job-inspector");
+    if (!box) return;
+    try {
+      const [job, files] = await Promise.all([api(`/jobs/${id}`), api(`/jobs/${id}/files`)]);
+      const actions = `
+        <div class="row-inline" style="margin-bottom:10px">
+          ${job.status === "pending_approval"
+            ? `<button class="btn ok" onclick="actJob('${id}','approve',true)">Approve &amp; Run</button>
+               <button class="btn danger" onclick="actJob('${id}','approve',false)">Reject</button>`
+            : ""}
+          ${(job.status === "failed" || job.status === "rejected")
+            ? `<button class="btn primary" onclick="actJob('${id}','retry')">Retry Failed Stages</button>`
+            : ""}
+          ${job.project_dir ? `<button class="btn" onclick="openProjectFolder('${esc(job.project_dir).replace(/'/g, "\\'")}')">Open Folder</button>` : ""}
+        </div>`;
+
+      const audioHtml = (files.audio || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><audio controls src="/media?path=${encodeURIComponent(f)}"></audio></div>`).join("");
+      const videoHtml = (files.videos || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><video controls playsinline style="max-height:240px;width:100%;border-radius:6px;margin-top:4px" src="/media?path=${encodeURIComponent(f)}"></video></div>`).join("");
+      const imgHtml = (files.images || []).map((f) => `<img class="preview-img" style="max-height:240px;object-fit:contain" src="/media?path=${encodeURIComponent(f)}" />`).join("");
+      const glbHtml = (files.models || []).map((f) => `<a class="btn ok" style="margin:6px 6px 0 0;display:inline-block" download href="/media?path=${encodeURIComponent(f)}">Download 3D GLB: ${esc(f.split("/").pop())}</a>`).join("");
+      const subHtml = (files.subtitles || []).map((f) => `<span class="stage-pill">${esc(f.split("/").pop())}</span>`).join(" ");
+      const hasMedia = !!(audioHtml || videoHtml || imgHtml || glbHtml || subHtml);
+
+      const stagesTable = (job.stages || []).length
+        ? `<table><tr><th>Stage</th><th>Status</th><th>VRAM MB</th><th>Time</th></tr>` +
+          (job.stages || []).map((s) => `<tr><td>${esc(s.stage_name)}</td><td>${esc(s.status)}</td><td>${s.vram_before_mb ?? "-"}→${s.vram_after_mb ?? "-"}</td><td>${s.elapsed_s != null ? s.elapsed_s + "s" : "-"}</td></tr>`).join("") + `</table>`
+        : `<div class="muted">No stages executed yet.</div>`;
+
+      box.innerHTML = `
+        <div class="sec-head" style="margin-bottom:8px">
+          <div class="row-inline" style="gap:8px">${wfBadge(job.workflow)} <strong>${esc(job.project_slug)}</strong></div>
+          <span class="badge b-${esc(job.status)}">${esc(job.status.replace("_", " "))}</span>
+        </div>
+        ${actions}
+        ${job.error ? `<div class="status-msg" style="color:#fca5a5;margin-bottom:8px">ERR: ${esc(job.error)}</div>` : ""}
+        ${hasMedia ? `<div class="stack" style="gap:6px">${subHtml ? `<div>${subHtml}</div>` : ""}${audioHtml}${videoHtml}${glbHtml ? `<div>${glbHtml}</div>` : ""}${imgHtml}</div>` : `<div class="muted" style="margin:8px 0">No preview files generated yet.</div>`}
+        <details class="adv-telemetry">
+          <summary>Advanced Telemetry (${(job.stages || []).length} stages · ${job.elapsed_s != null ? job.elapsed_s + "s" : "pending"})</summary>
+          <div class="muted" style="font-size:0.72rem;margin-bottom:6px">Job ID: ${esc(job.id)} · Dir: ${esc(job.project_dir)}</div>
+          ${stagesTable}
+        </details>`;
+    } catch (e) {
+      box.innerHTML = `<div class="muted">ERR: ${esc(e.message)}</div>`;
+    }
+  };
+
+  if ($("btn-refresh-jobs")) $("btn-refresh-jobs").onclick = window.loadJobs;
+
+  // 5. Tech & Gaming News Feed on Home Dashboard
+  let activeNewsCat = "all";
+  async function loadNews(force = false) {
+    const el = $("news-list");
+    if (!el) return;
+    if (force) el.textContent = "Refreshing Tech & Gaming feeds...";
+    try {
+      const d = await api(`/news/feed?category=${encodeURIComponent(activeNewsCat)}&force=${force}`);
+      const items = d.items || [];
+      if (!items.length) {
+        el.innerHTML = `<div class="muted">No headlines available right now (offline or feeds busy). Click ↻ to retry.</div>`;
+        return;
+      }
+      el.innerHTML = items.slice(0, 10).map((it) => {
+        const safeTitle = esc(it.title);
+        const catCls = it.category === "gaming" ? "news-cat-gaming" : "news-cat-tech";
+        const catLbl = it.category === "gaming" ? "GAMING" : "TECH & AI";
+        return `
+          <div class="news-item">
+            <div class="news-top">
+              <span class="${catCls}"><strong>${catLbl}</strong> · ${esc(it.source)}</span>
+              <button class="btn btn-xs news-draft-btn" data-headline="${safeTitle}" data-source="${esc(it.source)}">Draft Script →</button>
+            </div>
+            <a class="news-title" href="${esc(it.link)}" target="_blank" rel="noopener noreferrer">${safeTitle}</a>
+          </div>`;
+      }).join("");
+
+      el.querySelectorAll(".news-draft-btn").forEach((b) => {
+        b.onclick = () => {
+          const hl = b.dataset.headline || "";
+          const src = b.dataset.source || "";
+          openTab("ai");
+          if ($("ai-prompt")) {
+            $("ai-prompt").value = `Write a crisp 20-second NOIRSHOT Shorts hook & 3 voiceover lines reacting to this story (${src}): "${hl}"`;
+            $("ai-prompt").focus();
+          }
+        };
+      });
+    } catch (e) {
+      el.textContent = `News feed unavailable: ${e.message}`;
+    }
+  }
+
+  document.querySelectorAll("#news-card [data-ncat]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      activeNewsCat = chip.dataset.ncat || "all";
+      document.querySelectorAll("#news-card [data-ncat]").forEach((c) => c.classList.toggle("active", c === chip));
+      // News feed disabled
+    });
+  });
+  if ($("btn-refresh-news")) $("btn-refresh-news").onclick = () => loadNews(true);
+
+  // 6. All Connected SSD Thermals Live Cards
+  async function loadSsdThermals() {
+    const grid = $("ssd-thermals-grid");
+    const pill = $("ssd-driver-pill");
+    if (!grid) return;
+    try {
+      const d = await api("/diagnostics/ssd-thermals");
+      if (pill) pill.textContent = `${d.drive_count || 0} drives · drivetemp: ${d.drivetemp_loaded ? "ACTIVE" : "OFF"}`;
+      const drives = d.drives || [];
+      if (!drives.length) {
+        grid.innerHTML = `<div class="muted">No NVMe or SATA drives detected.</div>`;
+        return;
+      }
+      grid.innerHTML = drives.map((dr) => {
+        const t = dr.temp_c;
+        const pct = t != null ? Math.max(5, Math.min(100, ((t - 15) / 65) * 100)) : 0;
+        const col = t == null ? "#7f93ab" : t >= 60 ? "#ef4444" : t >= 48 ? "#f59e0b" : "#10b981";
+        const mps = (dr.mounts || []).length ? dr.mounts.join(", ") : "Unmounted / Windows";
+        return `
+          <div class="ssd-card">
+            <div class="ssd-head">
+              <div>
+                <div style="font-weight:700;font-size:0.8rem">${esc(dr.device)} <span class="muted">(${esc(dr.bus)} ${esc(dr.media_type)})</span></div>
+                <div class="muted" style="font-size:0.7rem">${esc(dr.model)} · ${dr.size_gb ?? "?"} GB</div>
+              </div>
+              <div class="ssd-temp" style="color:${col}">${t != null ? `${t.toFixed(1)}°C` : "N/A"}</div>
+            </div>
+            <div class="ssd-bar"><div class="ssd-bar-fill" style="width:${pct.toFixed(1)}%;background:${col}"></div></div>
+            <div class="muted" style="font-size:0.68rem">Mounts: ${esc(mps)}</div>
+          </div>`;
+      }).join("");
+    } catch (e) {
+      grid.textContent = `SSD thermals error: ${e.message}`;
+    }
+  }
+
+  // 7. Crisp HiDPI Side-by-Side System Monitor Charts
+  function drawHiDPIChart(canvasId, series, yMin, yMax, unit) {
+    const cv = $(canvasId);
+    if (!cv) return;
+    const rect = cv.getBoundingClientRect();
+    const cssW = Math.max(280, Math.round(rect.width || cv.parentElement?.clientWidth || 520));
+    const cssH = Math.max(180, Math.round(rect.height || 220));
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+      cv.width = Math.round(cssW * dpr);
+      cv.height = Math.round(cssH * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const isLight = document.documentElement.dataset.theme === "daylight";
+    const gridCol = isLight ? "rgba(15,23,42,0.09)" : "rgba(148,163,184,0.14)";
+    const textCol = isLight ? "#475569" : "#8ea2bc";
+    const padL = 38, padR = 12, padT = 16, padB = 22;
+    const plotW = cssW - padL - padR;
+    const plotH = cssH - padT - padB;
+
+    ctx.font = "11px JetBrains Mono, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    const steps = 4;
+    for (let i = 0; i <= steps; i++) {
+      const frac = i / steps;
+      const y = padT + plotH * frac;
+      const val = Math.round(yMax - (yMax - yMin) * frac);
+      ctx.strokeStyle = gridCol;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, Math.round(y) + 0.5);
+      ctx.lineTo(cssW - padR, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = textCol;
+      ctx.fillText(`${val}${unit}`, padL - 6, y);
+    }
+
+    if (!liveHist.length) return;
+    const pts = liveHist.length === 1 ? [liveHist[0], liveHist[0]] : liveHist;
+    series.forEach((s) => {
+      ctx.beginPath();
+      pts.forEach((pt, i) => {
+        const x = padL + (i / Math.max(1, pts.length - 1)) * plotW;
+        const raw = Number(pt[s.key]);
+        const clamped = Math.max(yMin, Math.min(yMax, Number.isFinite(raw) ? raw : yMin));
+        const y = padT + plotH * (1 - (clamped - yMin) / (yMax - yMin));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2.2;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.stroke();
+
+      // Subtle translucent area fill
+      ctx.lineTo(padL + plotW, padT + plotH);
+      ctx.lineTo(padL, padT + plotH);
+      ctx.closePath();
+      ctx.fillStyle = s.fill;
+      ctx.fill();
+    });
+  }
+
+  window.drawLiveChart = function drawLiveChartV2() {
+    const last = liveHist[liveHist.length - 1] || {};
+    if ($("kpi-vram-val") && last.vram_used_gib != null) {
+      $("kpi-vram-val").textContent = `${Number(last.vram_used_gib).toFixed(2)} / ${Number(last.vram_total_gib || 16).toFixed(0)}G`;
+    }
+    if ($("chart-load-legend") && last.gpu_percent != null) {
+      $("chart-load-legend").innerHTML =
+        `<span style="color:#168fff">GPU ${Math.round(last.gpu_percent)}%</span> · ` +
+        `<span style="color:#00e5ff">VRAM ${Math.round(last.vram_pct || 0)}%</span> · ` +
+        `<span style="color:#10b981">CPU ${Math.round(last.cpu_percent || 0)}%</span>`;
+    }
+    if ($("chart-temp-legend") && last.gpu_edge_c != null) {
+      $("chart-temp-legend").innerHTML =
+        `<span style="color:#38bdf8">GPU ${last.gpu_edge_c ?? "-"}°C</span> · ` +
+        `<span style="color:#f59e0b">Hotspot ${last.gpu_hotspot_c ?? "-"}°C</span> · ` +
+        `<span style="color:#a855f7">CPU ${last.cpu_temp_c ?? "-"}°C</span> · ` +
+        `<span style="color:#10b981">SSD ${last.ssd_max_c ?? "-"}°C</span>`;
+    }
+
+    drawHiDPIChart("live-canvas", [
+      { key: "gpu_percent", color: "#168fff", fill: "rgba(22,143,255,0.10)" },
+      { key: "vram_pct", color: "#00e5ff", fill: "rgba(0,229,255,0.08)" },
+      { key: "cpu_percent", color: "#10b981", fill: "rgba(16,185,129,0.08)" },
+    ], 0, 100, "%");
+
+    drawHiDPIChart("temp-canvas", [
+      { key: "gpu_edge_c", color: "#38bdf8", fill: "rgba(56,189,248,0.08)" },
+      { key: "gpu_hotspot_c", color: "#f59e0b", fill: "rgba(245,158,11,0.09)" },
+      { key: "cpu_temp_c", color: "#a855f7", fill: "rgba(168,85,247,0.07)" },
+      { key: "ssd_max_c", color: "#10b981", fill: "rgba(16,185,129,0.07)" },
+    ], 20, 100, "°");
+  };
+
+  window.addEventListener("resize", () => {
+    if (typeof window.drawLiveChart === "function") window.drawLiveChart();
+  });
+
+  // Hook SSD thermals into System Monitor refresh & tab click
+  const origOvClick = $("btn-refresh-ov")?.onclick;
+  if ($("btn-refresh-ov")) {
+    $("btn-refresh-ov").onclick = async (...args) => {
+      loadSsdThermals();
+      if (typeof origOvClick === "function") await origOvClick(...args);
+      if (typeof window.drawLiveChart === "function") window.drawLiveChart();
+    };
+  }
+  document.querySelector('.nav-btn[data-tab="radar"]')?.addEventListener("click", () => {
+    setTimeout(() => { loadSsdThermals(); window.drawLiveChart?.(); }, 60);
+  });
+
+  // 8. Instant Optimistic Send in Tab 05 Local Chat (fixes 6-7s UI delay)
+  if ($("btn-run-ai")) {
+    $("btn-run-ai").onclick = async () => {
+      const promptEl = $("ai-prompt");
+      const streamEl = $("chat-stream");
+      const text = (promptEl?.value || "").trim();
+      if (!text || !activeThreadId) return;
+      promptEl.value = "";
+
+      // Optimistically render user bubble + Thinking bubble immediately
+      if (streamEl) {
+        const placeholder = streamEl.querySelector(".muted");
+        if (placeholder && !streamEl.querySelector(".msg")) streamEl.innerHTML = "";
+        streamEl.insertAdjacentHTML(
+          "beforeend",
+          `<div class="msg msg-user">${esc(text)}</div>` +
+          `<div class="msg msg-assistant msg-thinking" id="chat-thinking-bubble">Thinking with ${esc($("ai-model").value)}...</div>`
+        );
+        streamEl.scrollTop = streamEl.scrollHeight;
+      }
+      $("ai-meta").textContent = "Generating local reply...";
+      $("btn-run-ai").disabled = true;
+
+      try {
+        const r = await api(`/chat/threads/${activeThreadId}/send`, {
+          method: "POST",
+          body: JSON.stringify({
+            prompt: text,
+            model: $("ai-model").value,
+            unload_after: $("ai-unload").checked,
+          }),
+        });
+        $("ai-meta").textContent = `${r.model} · ${r.elapsed_s}s · ${r.tok_per_sec} tok/s · In ${r.prompt_tokens} / Out ${r.completion_tokens} tok · VRAM: ${r.vram_used_mb} MB`;
+        const { threads } = await api(`/chat/projects/${activeProjId}/threads`);
+        renderThreads(threads);
+        await loadMessages(activeThreadId);
+        pollLive();
+      } catch (e) {
+        $("chat-thinking-bubble")?.remove();
+        $("ai-meta").textContent = `ERR: ${e.message}`;
+      } finally {
+        $("btn-run-ai").disabled = false;
+        promptEl?.focus();
+      }
+    };
+  }
+
+  // Boot V2 panels
+  window.loadJobs();
+  // News feed disabled
+  loadSsdThermals();
+})();
+
+
+// === STUDIO PROFILE ENGINE (SPEED / BALANCED / PERFORMANCE) ===
+(() => {
+  const PROFILES = {
+    speed: {
+      summary: "Speed — Lowest processing time & smallest files (1024px Z-Image · 480p 3s WAN 5B CRF 23 · 5k 3D · Subtitles-only dub)",
+      imgModel: "Z-Image Turbo (Fast)", imgSize: "1024x1024", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
+      dubVoice: false,
+      vidModel: "WAN 2.2 5B T2V", vidAspect: "832x480", vidFrames: "73", vidSteps: 18, vidCfg: 5.0, vidCrf: "crf=23",
+      d3Cleanup: "fast", d3Faces: "5000", d3Res: "1024", d3Tex: "512",
+      chatModel: "gemma4:26b-a4b-it-qat",
+    },
+    balanced: {
+      summary: "Balanced — Overall efficiency for daily production (1024px Z-Image · 720p 3s WAN 5B CRF 19 · 20k 3D · Full Dub)",
+      imgModel: "Z-Image Turbo (Fast)", imgSize: "auto", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
+      dubVoice: true,
+      vidModel: "WAN 2.2 5B T2V", vidAspect: "1280x704", vidFrames: "73", vidSteps: 25, vidCfg: 5.0, vidCrf: "crf=19",
+      d3Cleanup: "auto", d3Faces: "20000", d3Res: "1024", d3Tex: "1024",
+      chatModel: "gemma4:26b-a4b-it-qat",
+    },
+    performance: {
+      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Qwen 4 35B)",
+      imgModel: "Qwen Image 2.1 Turbo (Quality)", imgSize: "auto", imgW: 1536, imgH: 1536, imgSteps: 8, imgCfg: 1.0,
+      dubVoice: true,
+      vidModel: "WAN 2.2 A14B SDNQ T2V", vidAspect: "1280x704", vidFrames: "121", vidSteps: 30, vidCfg: 3.5, vidCrf: "crf=16",
+      d3Cleanup: "rebuild", d3Faces: "50000", d3Res: "1536", d3Tex: "2048",
+      chatModel: "qwen4:35b-a3b-q4_K_M",
+    },
+  };
+
+  function applyStudioProfile(key) {
+    const p = PROFILES[key] || PROFILES.balanced;
+    window.__nsStudioProfile = key;
+    window.__nsVideoCrf = p.vidCrf;
+
+    document.querySelectorAll("#studio-profile-bar .prof-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.profile === key);
+    });
+    if ($("profile-summary")) $("profile-summary").textContent = p.summary;
+
+    // 1. Voice & Images
+    if ($("wa-model")) {
+      $("wa-model").value = p.imgModel;
+      $("wa-model").dispatchEvent(new Event("change"));
+    }
+    if ($("wa-size-preset")) $("wa-size-preset").value = p.imgSize;
+    if ($("wa-w")) $("wa-w").value = p.imgW;
+    if ($("wa-h")) $("wa-h").value = p.imgH;
+    if ($("wa-steps")) $("wa-steps").value = p.imgSteps;
+    if ($("wa-cfg")) $("wa-cfg").value = p.imgCfg;
+
+    // 2. Tamil -> English Dub
+    if ($("wb-dub")) $("wb-dub").checked = p.dubVoice;
+
+    // 3. Video Generator
+    if ($("wc-model")) {
+    }
+    if ($("wc-preset-note")) {
+    }
+
+    // 4. 3D Models
+    if ($("wd-cleanup")) $("wd-cleanup").value = p.d3Cleanup;
+    if ($("wd-faces")) $("wd-faces").value = p.d3Faces;
+    if ($("wd-res")) $("wd-res").value = p.d3Res;
+    if ($("wd-tex")) $("wd-tex").value = p.d3Tex;
+    if ($("wd-preset-note")) {
+      $("wd-preset-note").textContent = `${key.toUpperCase()} mode · ${p.d3Res} res · ${Number(p.d3Faces)/1000}k faces · ${p.d3Tex}px texture · Cleanup: ${p.d3Cleanup}`;
+    }
+
+    // 5. Local Chat default model
+    if ($("ai-model")) $("ai-model").value = p.chatModel;
+
+    try { localStorage.setItem("noirshot_studio_profile", key); } catch (_) {}
+  }
+
+  document.querySelectorAll("#studio-profile-bar .prof-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyStudioProfile(btn.dataset.profile));
+  });
+
+  let saved = "balanced";
+  try { saved = localStorage.getItem("noirshot_studio_profile") || "balanced"; } catch (_) {}
+  applyStudioProfile(PROFILES[saved] ? saved : "balanced");
+})();
+
+
+// === PORTAL V3: 3 SEPARATE CHARTS, DIGITS-ONLY SSD, VERTICAL CHAT PRESETS ===
+(() => {
+  // 1. Move NOIRSHOT Prompt Preset switcher from horizontal chat bar -> vertical bottom of left chat sidebar
+  function dockPromptPresetsVertically() {
+    const chatSide = document.querySelector("#tab-ai .chat-side");
+    if (!chatSide || chatSide.querySelector(".chat-preset-dock")) return;
+
+    const selects = Array.from(document.querySelectorAll("#tab-ai select"));
+    const presetSel = selects.find((s) =>
+      Array.from(s.options || []).some((o) => /preset/i.test(o.textContent || ""))
+    );
+    if (!presetSel) return;
+
+    const row = presetSel.closest(".row-inline") || presetSel.parentElement;
+    if (!row || row.closest(".chat-side")) return;
+
+    const dock = document.createElement("div");
+    dock.className = "chat-preset-dock";
+    dock.innerHTML = `<div class="chat-preset-dock-title">Prompt Presets</div>`;
+    row.classList.add("chat-preset-vertical-row");
+    dock.appendChild(row);
+    chatSide.appendChild(dock);
+  }
+  dockPromptPresetsVertically();
+  setTimeout(dockPromptPresetsVertically, 250);
+
+  // 2. Digits-only SSD Temperatures (no graph / no bar)
+  async function loadSsdDigits() {
+    const grid = $("ssd-thermals-grid");
+    const pill = $("ssd-driver-pill");
+    if (!grid) return;
+    grid.className = "ssd-digits-grid";
+    try {
+      const d = await api("/diagnostics/ssd-thermals");
+      if (pill) pill.textContent = `${d.drive_count || 0} drives · drivetemp: ${d.drivetemp_loaded ? "ACTIVE" : "OFF"}`;
+      const drives = d.drives || [];
+      if (!drives.length) {
+        grid.innerHTML = `<div class="muted">No NVMe or SATA drives detected.</div>`;
+        return;
+      }
+      grid.innerHTML = drives.map((dr) => {
+        const t = dr.temp_c;
+        const col = t == null ? "#7f93ab" : t >= 60 ? "#ef4444" : t >= 48 ? "#f59e0b" : "#10b981";
+        const mps = (dr.mounts || []).length ? dr.mounts.join(", ") : "Unmounted";
+        return `
+          <div class="ssd-digit-card">
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:0.78rem">${esc(dr.device)} <span class="muted">(${esc(dr.bus)})</span></div>
+              <div class="muted" style="font-size:0.68rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(dr.model)}</div>
+              <div class="muted" style="font-size:0.66rem">${esc(mps)}</div>
+            </div>
+            <div class="ssd-digit-val" style="color:${col}">${t != null ? `${t.toFixed(1)}°C` : "N/A"}</div>
+          </div>`;
+      }).join("");
+    } catch (e) {
+      grid.textContent = `SSD temp error: ${e.message}`;
+    }
+  }
+
+  // 3. 3 Separate Crisp HiDPI Graphs: VRAM %, CPU %, System RAM %
+  function drawSinglePercentChart(canvasId, values, color, fill) {
+    const cv = $(canvasId);
+    if (!cv) return;
+    const rect = cv.getBoundingClientRect();
+    const cssW = Math.max(240, Math.round(rect.width || cv.parentElement?.clientWidth || 340));
+    const cssH = Math.max(165, Math.round(rect.height || 195));
+    const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+    if (cv.width !== Math.round(cssW * dpr) || cv.height !== Math.round(cssH * dpr)) {
+      cv.width = Math.round(cssW * dpr);
+      cv.height = Math.round(cssH * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
+
+    const isLight = document.documentElement.dataset.theme === "daylight";
+    const gridCol = isLight ? "rgba(15,23,42,0.09)" : "rgba(148,163,184,0.14)";
+    const textCol = isLight ? "#475569" : "#8ea2bc";
+    const padL = 38, padR = 12, padT = 14, padB = 18;
+    const plotW = cssW - padL - padR;
+    const plotH = cssH - padT - padB;
+
+    ctx.font = "11px JetBrains Mono, monospace";
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    for (let i = 0; i <= 4; i++) {
+      const frac = i / 4;
+      const y = padT + plotH * frac;
+      const val = Math.round(100 - 100 * frac);
+      ctx.strokeStyle = gridCol;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(padL, Math.round(y) + 0.5);
+      ctx.lineTo(cssW - padR, Math.round(y) + 0.5);
+      ctx.stroke();
+      ctx.fillStyle = textCol;
+      ctx.fillText(`${val}%`, padL - 6, y);
+    }
+
+    if (!values.length) return;
+    const pts = values.length === 1 ? [values[0], values[0]] : values;
+    ctx.beginPath();
+    pts.forEach((raw, i) => {
+      const x = padL + (i / Math.max(1, pts.length - 1)) * plotW;
+      const clamped = Math.max(0, Math.min(100, Number.isFinite(raw) ? raw : 0));
+      const y = padT + plotH * (1 - clamped / 100);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    ctx.lineTo(padL + plotW, padT + plotH);
+    ctx.lineTo(padL, padT + plotH);
+    ctx.closePath();
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
+
+  window.drawLiveChart = function drawLiveChartV3() {
+    if (!$("tab-radar")?.classList.contains("active")) return;
+    const last = liveHist[liveHist.length - 1] || {};
+    const vramVals = liveHist.map((pt) => Number(pt.vram_pct ?? ((pt.vram_used_gib / (pt.vram_total_gib || 16)) * 100)));
+    const cpuVals = liveHist.map((pt) => Number(pt.cpu_percent || 0));
+    const ramVals = liveHist.map((pt) => Number((pt.ram_used_gib / (pt.ram_total_gib || 32)) * 100));
+
+    if ($("kpi-vram-val") && last.vram_used_gib != null) {
+      $("kpi-vram-val").textContent = `${Number(last.vram_used_gib).toFixed(2)} / ${Number(last.vram_total_gib || 16).toFixed(0)}G`;
+    }
+    if ($("chart-vram-val") && last.vram_used_gib != null) {
+      $("chart-vram-val").innerHTML = `<span style="color:#00e5ff">${Number(last.vram_used_gib).toFixed(2)} / ${Number(last.vram_total_gib || 16).toFixed(0)} GiB (${Math.round(vramVals[vramVals.length - 1] || 0)}%)</span>`;
+    }
+    if ($("chart-cpu-val") && last.cpu_percent != null) {
+      $("chart-cpu-val").innerHTML = `<span style="color:#10b981">${Math.round(last.cpu_percent)}% · ${last.cpu_temp_c ?? "-"}°C</span>`;
+    }
+    if ($("chart-ram-val") && last.ram_used_gib != null) {
+      $("chart-ram-val").innerHTML = `<span style="color:#a78bfa">${Number(last.ram_used_gib).toFixed(1)} / ${Number(last.ram_total_gib || 32).toFixed(0)} GiB (${Math.round(ramVals[ramVals.length - 1] || 0)}%)</span>`;
+    }
+
+    drawSinglePercentChart("live-canvas", vramVals, "#00e5ff", "rgba(0,229,255,0.12)");
+    drawSinglePercentChart("cpu-canvas", cpuVals, "#10b981", "rgba(16,185,129,0.12)");
+    drawSinglePercentChart("ram-canvas", ramVals, "#a78bfa", "rgba(167,139,250,0.12)");
+  };
+
+  const prevOv = $("btn-refresh-ov")?.onclick;
+  if ($("btn-refresh-ov")) {
+    $("btn-refresh-ov").onclick = async (...args) => {
+      loadSsdDigits();
+      if (typeof prevOv === "function") await prevOv(...args);
+      window.drawLiveChart?.();
+    };
+  }
+  document.querySelector('.nav-btn[data-tab="radar"]')?.addEventListener("click", () => {
+    setTimeout(() => { loadSsdDigits(); window.drawLiveChart?.(); }, 60);
+  });
+  document.querySelector('.nav-btn[data-tab="ai"]')?.addEventListener("click", () => {
+    setTimeout(dockPromptPresetsVertically, 40);
+  });
+
+  loadSsdDigits();
+  window.drawLiveChart();
+})();
+
+
+// === PORTAL V4: FLOATING APPS POPOVER & AUTO-CLOSE ===
+(() => {
+  const dockBtn = $("btn-dock-toggle");
+  const dockEl = $("dock-drawer") || $("studio-dock") || document.querySelector("[id*='dock'][class*='card'], [id*='dock-panel']");
+  if (!dockBtn || !dockEl) return;
+
+  dockEl.classList.add("dock-popover");
+  dockEl.style.display = "none";
+
+  function closeDock() {
+    dockEl.style.display = "none";
+    dockBtn.classList.remove("primary");
+  }
+
+  async function renderCompactDock() {
+    dockEl.innerHTML = `<div class="muted" style="padding:6px">Checking studio apps...</div>`;
+    try {
+      const d = await api("/diagnostics/dock");
+      const services = d.services || [];
+      dockEl.innerHTML =
+        `<div class="sec-head" style="margin-bottom:8px">` +
+          `<div class="card-title" style="margin:0">STUDIO APPS</div>` +
+          `<button class="btn btn-xs" id="dock-close-x" type="button">✕</button>` +
+        `</div>` +
+        `<div class="dock-popover-list">` +
+        services.map((s) => {
+          const on = !!s.online;
+          const openBtn = on && s.url
+            ? `<a class="btn ok btn-xs" href="${esc(s.url)}" target="_blank" rel="noopener">Open ↗</a>`
+            : `<span class="muted" style="font-family:var(--mono);font-size:0.68rem">Standby</span>`;
+          return `
+            <div class="dock-pop-row">
+              <div class="dock-pop-left">
+                <span class="dock-dot ${on ? "on" : "off"}"></span>
+                <div>
+                  <div class="dock-pop-name">${esc(s.name)}</div>
+                  <div class="dock-pop-port">:${esc(s.port)} · ${on ? "Online" : "0 VRAM"}</div>
+                </div>
+              </div>
+              ${openBtn}
+            </div>`;
+        }).join("") +
+        `</div>`;
+      if ($("dock-close-x")) $("dock-close-x").onclick = closeDock;
+    } catch (e) {
+      dockEl.innerHTML = `<div class="muted">Apps check failed: ${esc(e.message)}</div>`;
+    }
+  }
+
+  dockBtn.onclick = (e) => {
+    e.stopPropagation();
+    const isOpen = dockEl.style.display !== "none";
+    if (isOpen) {
+      closeDock();
+    } else {
+      dockEl.style.display = "block";
+      dockBtn.classList.add("primary");
+      renderCompactDock();
+    }
+  };
+
+  // Auto-close popover when clicking outside, pressing Esc, or switching tabs
+  document.addEventListener("click", (e) => {
+    if (dockEl.style.display === "none") return;
+    if (dockEl.contains(e.target) || dockBtn.contains(e.target)) return;
+    closeDock();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDock();
+  });
+  document.querySelectorAll(".nav-btn").forEach((b) => {
+    b.addEventListener("click", closeDock);
+  });
+})();
+
+// === PORTAL V5: REALTIME ACTIVE FLOW BAR ===
+(() => {
+  const escHtml = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  function fmtClock(sec) {
+    const n = Math.max(0, Math.floor(Number(sec) || 0));
+    const m = Math.floor(n / 60);
+    const s = n % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function ensureContainers() {
+    let banner = document.getElementById("live-flow-banner");
+    if (!banner) {
+      const deck = document.getElementById("tab-deck");
+      if (deck) {
+        banner = document.createElement("div");
+        banner.id = "live-flow-banner";
+        banner.className = "flow-live-banner";
+        const splitTarget =
+          deck.querySelector(".split-2") ||
+          document.getElementById("job-list")?.closest(".card, .split-2, .grid-2") ||
+          deck.lastElementChild;
+        if (splitTarget && splitTarget.parentElement) {
+          splitTarget.parentElement.insertBefore(banner, splitTarget);
+        } else {
+          deck.appendChild(banner);
+        }
+      }
+    }
+
+    let topPill = document.getElementById("top-flow-pill");
+    if (!topPill) {
+      const topLeft =
+        document.querySelector(".topbar .row-inline") ||
+        document.querySelector(".topbar-left") ||
+        document.querySelector("header .row-inline") ||
+        document.querySelector(".topbar");
+      if (topLeft) {
+        topPill = document.createElement("button");
+        topPill.id = "top-flow-pill";
+        topPill.type = "button";
+        topPill.className = "top-flow-pill";
+        topPill.title = "Jump to active job progress";
+        topPill.onclick = () => {
+          document.querySelector('.nav-btn[data-tab="deck"]')?.click();
+          document.getElementById("live-flow-banner")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        };
+        topLeft.appendChild(topPill);
+      }
+    }
+    return { banner, topPill };
+  }
+
+  let activeState = null;
+  let lastSyncMs = 0;
+  let wasActive = false;
+  let lastActiveId = null;
+  let clearDoneTimer = null;
+  let pollTimer = null;
+  let actionInFlight = false;
+
+  async function fetchLiveFlow() {
+    return await api("/jobs/active-live");
+  }
+
+  function buildControlsHtml(d) {
+    const jid = escHtml(d.job_id || "");
+    const dis = actionInFlight ? "disabled" : "";
+    if (!d.active && d.queue_paused) {
+      return `<span class="flow-ctrl-group">
+        <button type="button" class="flow-ctrl-btn resume" data-flow-action="resume-queue" ${dis}>▶ Resume Queue</button>
+      </span>`;
+    }
+    const isPaused = d.status === "paused" || (d.status === "queued" && d.queue_paused);
+    const pauseOrResumeBtn = isPaused
+      ? `<button type="button" class="flow-ctrl-btn resume" data-flow-action="resume" data-job-id="${jid}" ${dis}>▶ Resume</button>`
+      : d.pause_pending
+        ? `<button type="button" class="flow-ctrl-btn resume" data-flow-action="resume" data-job-id="${jid}" title="Pause armed after current stage — click to keep running" ${dis}>⏳ Pausing (Undo)</button>`
+        : `<button type="button" class="flow-ctrl-btn pause" data-flow-action="pause" data-job-id="${jid}" title="Pause queue / pause cleanly after current stage" ${dis}>⏸ Pause</button>`;
+
+    const stopLabel = d.cancel_pending ? "Stopping..." : "■ Stop";
+    const stopBtn = `<button type="button" class="flow-ctrl-btn stop" data-flow-action="stop" data-job-id="${jid}" title="Stop immediately and free GPU VRAM" ${d.cancel_pending ? "disabled" : dis}>${stopLabel}</button>`;
+    return `<span class="flow-ctrl-group">${pauseOrResumeBtn}${stopBtn}</span>`;
+  }
+
+  function renderFlowBanner(d) {
+    const { banner, topPill } = ensureContainers();
+    if (!banner) return;
+
+    if (!d || !d.active) {
+      if (d && d.queue_paused) {
+        banner.className = "flow-live-banner visible tone-paused";
+        banner.innerHTML = `
+          <div class="flow-head">
+            <div class="flow-title-wrap">
+              <span class="flow-live-dot"></span>
+              <span class="flow-wf-badge">QUEUE PAUSED</span>
+              <span class="flow-slug">All approved flows are held</span>
+            </div>
+            <div class="flow-metrics">${buildControlsHtml(d)}</div>
+          </div>
+          <div class="flow-subline">
+            <div class="flow-subline-text">↳ Click <strong>Resume Queue</strong> whenever you want approved jobs to start running again.</div>
+          </div>`;
+        if (topPill) {
+          topPill.classList.add("visible");
+          topPill.innerHTML = `<span class="flow-live-dot" style="width:7px;height:7px;background:#f59e0b;animation:none"></span><span>QUEUE PAUSED</span>`;
+        }
+        return;
+      }
+
+      if (topPill) topPill.classList.remove("visible");
+      if (wasActive && lastActiveId && d && d.latest_id === lastActiveId) {
+        const ok = d.latest_status === "completed";
+        const cancelled = d.latest_status === "cancelled";
+        banner.className = `flow-live-banner visible ${ok ? "tone-done" : (cancelled ? "tone-paused" : "tone-failed")}`;
+        const badgeTxt = ok ? "COMPLETED" : (cancelled ? "STOPPED" : escHtml((d.latest_status || "DONE").toUpperCase()));
+        const subTxt = ok
+          ? "Flow finished cleanly — refreshed job list & Latest Files preview."
+          : cancelled
+            ? "Stopped by user and VRAM cleared — click Retry on the job card anytime to resume."
+            : "Job failed — inspect card details below.";
+        banner.innerHTML = `
+          <div class="flow-head">
+            <div class="flow-title-wrap">
+              <span class="flow-live-dot"></span>
+              <span class="flow-wf-badge">${badgeTxt}</span>
+              <span class="flow-slug">${escHtml(d.latest_slug || lastActiveId)}</span>
+            </div>
+            <div class="flow-metrics"><span class="flow-pct-pill">${ok ? "100%" : badgeTxt}</span></div>
+          </div>
+          <div class="flow-bar-track"><div class="flow-bar-fill"></div></div>
+          <div class="flow-subline"><div class="flow-subline-text">↳ ${subTxt}</div></div>`;
+        clearTimeout(clearDoneTimer);
+        clearDoneTimer = setTimeout(() => {
+          banner.classList.remove("visible");
+        }, 6000);
+      } else if (!clearDoneTimer) {
+        banner.classList.remove("visible");
+      }
+      return;
+    }
+
+    clearTimeout(clearDoneTimer);
+    clearDoneTimer = null;
+
+    const isPaused = d.status === "paused" || (d.status === "queued" && d.queue_paused);
+    const tone = isPaused ? "tone-paused" : `tone-${d.workflow_color || "cyan"}`;
+    const liveElapsed = isPaused
+      ? (Number(d.elapsed_s) || 0)
+      : (Number(d.elapsed_s) || 0) + Math.max(0, (Date.now() - lastSyncMs) / 1000);
+    const pctText = isPaused
+      ? "PAUSED"
+      : d.cancel_pending
+        ? "STOPPING"
+        : d.indeterminate
+          ? (d.status === "queued" ? "QUEUED" : "ACTIVE")
+          : `${d.percent}%`;
+    const stepInfo = (d.sd_steps && Number(d.sd_steps) > 0)
+      ? `Step ${d.sd_step ?? 0}/${d.sd_steps}`
+      : (d.stage_label || "");
+    const etaInfo = d.sd_eta_s ? ` · ETA ${fmtClock(d.sd_eta_s)}` : "";
+    const stepsHtml = (d.flow_steps || [])
+      .map((st, idx) => {
+        const icon = st.state === "done" ? "✓ " : (st.state === "active" ? "● " : "");
+        const arrow = idx > 0 ? `<span class="flow-step-arrow">→</span>` : "";
+        return `${arrow}<span class="flow-step-pill ${escHtml(st.state || "pending")}">${icon}${escHtml(st.label)}</span>`;
+      })
+      .join("");
+
+    const ageLabel = isPaused
+      ? "paused"
+      : d.log_age_s != null
+        ? (d.stale ? `quiet ${Math.round(d.log_age_s)}s · heavy load/compile or stalled` : `updated ${Math.round(d.log_age_s)}s ago`)
+        : "live";
+
+    banner.className = `flow-live-banner visible ${tone}`;
+    banner.innerHTML = `
+      <div class="flow-head">
+        <div class="flow-title-wrap">
+          <span class="flow-live-dot"></span>
+          <span class="flow-wf-badge">${escHtml(d.workflow_label)}</span>
+          <span class="flow-slug">${escHtml(d.project_slug || d.job_id)}</span>
+          <span class="flow-stage-chip">· ${escHtml(stepInfo)}${escHtml(etaInfo)}</span>
+        </div>
+        <div class="flow-metrics">
+          ${buildControlsHtml(d)}
+          <span id="flow-live-clock">${fmtClock(liveElapsed)}</span>
+          <span class="flow-pct-pill">${escHtml(pctText)}</span>
+        </div>
+      </div>
+      <div class="flow-steps-row">${stepsHtml}</div>
+      <div class="flow-bar-track">
+        <div class="flow-bar-fill ${d.indeterminate && !isPaused ? "indeterminate" : ""}" style="${d.indeterminate && !isPaused ? "" : `width:${Math.max(5, Math.min(100, Number(d.percent) || 12))}%`}"></div>
+      </div>
+      <div class="flow-subline ${d.stale ? "stale" : ""}">
+        <div class="flow-subline-text" title="${escHtml(d.log_line || "")}">
+          ↳ <span class="flow-subline-src">[${escHtml(d.log_source || "Worker")}]</span>${escHtml(d.log_line || "Working...")}
+        </div>
+        <div class="flow-subline-age">${escHtml(ageLabel)}</div>
+      </div>`;
+
+    if (topPill) {
+      topPill.classList.add("visible");
+      topPill.innerHTML = `<span class="flow-live-dot" style="width:7px;height:7px"></span><span>${escHtml(d.workflow_label)} · ${escHtml(pctText)} · ${fmtClock(liveElapsed)}</span>`;
+    }
+  }
+
+  setInterval(() => {
+    if (document.hidden || !activeState || !activeState.active || activeState.status === "paused") return;
+    if (activeState.status === "queued" && activeState.queue_paused) return;
+    const liveElapsed = (Number(activeState.elapsed_s) || 0) + Math.max(0, (Date.now() - lastSyncMs) / 1000);
+    const clk = document.getElementById("flow-live-clock");
+    if (clk) clk.textContent = fmtClock(liveElapsed);
+    const pill = document.getElementById("top-flow-pill");
+    if (pill && pill.classList.contains("visible")) {
+      const pctText = activeState.cancel_pending
+        ? "STOPPING"
+        : activeState.indeterminate
+          ? (activeState.status === "queued" ? "QUEUED" : "ACTIVE")
+          : `${activeState.percent}%`;
+      pill.innerHTML = `<span class="flow-live-dot" style="width:7px;height:7px"></span><span>${escHtml(activeState.workflow_label)} · ${escHtml(pctText)} · ${fmtClock(liveElapsed)}</span>`;
+    }
+  }, 1000);
+
+  async function pollActiveFlow(force = false) {
+    clearTimeout(pollTimer);
+    if (!force && document.hidden) {
+      pollTimer = setTimeout(() => pollActiveFlow(false), 10000);
+      return;
+    }
+    try {
+      const d = await fetchLiveFlow();
+      const nowActive = !!d.active;
+      const transitionedDone = wasActive && !nowActive;
+      const statusChanged = nowActive && activeState && (
+        activeState.status !== d.status ||
+        activeState.stage_name !== d.stage_name ||
+        activeState.pause_pending !== d.pause_pending ||
+        activeState.cancel_pending !== d.cancel_pending
+      );
+
+      activeState = d;
+      lastSyncMs = Date.now();
+      renderFlowBanner(d);
+
+      if (nowActive) {
+        wasActive = true;
+        lastActiveId = d.job_id;
+        if (statusChanged && typeof loadJobs === "function") loadJobs();
+      } else if (transitionedDone) {
+        wasActive = false;
+        if (typeof loadJobs === "function") loadJobs();
+        if (typeof loadLatestOutputs === "function") loadLatestOutputs();
+      }
+      pollTimer = setTimeout(pollActiveFlow, nowActive ? 2000 : 7000);
+    } catch (_) {
+      pollTimer = setTimeout(pollActiveFlow, 5000);
+    }
+  }
+
+  document.addEventListener("click", async (e) => {
+    const ctrlBtn = e.target?.closest?.("[data-flow-action]");
+    if (ctrlBtn) {
+      const act = ctrlBtn.dataset.flowAction;
+      const jid = ctrlBtn.dataset.jobId || "";
+      if (actionInFlight) return;
+      actionInFlight = true;
+      ctrlBtn.disabled = true;
+      try {
+        if (act === "pause" && jid) {
+          await api(`/jobs/${encodeURIComponent(jid)}/pause`, { method: "POST" });
+        } else if (act === "resume" && jid) {
+          await api(`/jobs/${encodeURIComponent(jid)}/resume`, { method: "POST" });
+        } else if (act === "resume-queue") {
+          await api("/worker/resume", { method: "POST" });
+        } else if (act === "stop" && jid) {
+          ctrlBtn.textContent = "Stopping...";
+          await api(`/jobs/${encodeURIComponent(jid)}/stop`, { method: "POST" });
+        }
+      } catch (err) {
+        console.error("Flow control error:", err);
+      } finally {
+        actionInFlight = false;
+        setTimeout(() => {
+          pollActiveFlow(true);
+          if (typeof loadJobs === "function") loadJobs();
+        }, 350);
+      }
+      return;
+    }
+
+    const btn = e.target?.closest?.("button");
+    if (!btn) return;
+    const txt = (btn.textContent || "").toLowerCase();
+    if (txt.includes("approve") || txt.includes("retry") || btn.id === "btn-refresh-jobs") {
+      setTimeout(pollActiveFlow, 450);
+      setTimeout(pollActiveFlow, 2000);
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) pollActiveFlow(true);
+  });
+
+  pollActiveFlow(true);
+})();
+
+
+// === MISSION CENTER MAX-DETAIL SYSTEM MONITOR ===
+(() => {
+  const MAX_PTS = 60;
+  const hist = [];
+  let mcTimer = null;
+  let mcRateMs = 1000;
+  let inFlight = false;
+
+  const el = (id) => document.getElementById(id);
+  const fmtRate = (kbps) => {
+    const v = Number(kbps) || 0;
+    return v >= 1024 ? `${(v / 1024).toFixed(2)} MB/s` : `${v.toFixed(1)} KB/s`;
+  };
+  const fmtGiB = (v) => (v == null || Number.isNaN(Number(v)) ? "-" : `${Number(v).toFixed(2)} GiB`);
+
+  function drawAreaChart(canvasId, seriesList, yMax, borderRgb) {
+    const cv = el(canvasId);
+    if (!cv) return;
+    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const W = cv.clientWidth || 520;
+    const H = cv.clientHeight || 130;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) {
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+    }
+    const ctx = cv.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+
+    // Background + Mission Center 10x4 grid
+    ctx.fillStyle = "rgba(8, 11, 16, 0.72)";
+    ctx.fillRect(0, 0, W, H);
+    ctx.strokeStyle = `rgba(${borderRgb}, 0.16)`;
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 10; i++) {
+      const x = Math.round((W / 10) * i) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let j = 1; j < 4; j++) {
+      const y = Math.round((H / 4) * j) + 0.5;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    const n = hist.length;
+    if (n < 2) {
+      ctx.strokeStyle = `rgba(${borderRgb}, 0.55)`;
+      ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+      return;
+    }
+
+    const stepX = W / (MAX_PTS - 1);
+    const startX = W - (n - 1) * stepX;
+
+    for (const s of seriesList) {
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        const val = Math.max(0, Math.min(yMax, Number(s.get(hist[i])) || 0));
+        const x = startX + i * stepX;
+        const y = H - 2 - (val / yMax) * (H - 6);
+        pts.push([x, y]);
+      }
+      if (s.fill) {
+        const grad = ctx.createLinearGradient(0, 0, 0, H);
+        grad.addColorStop(0, s.fillTop || s.fill);
+        grad.addColorStop(1, s.fillBot || "rgba(0,0,0,0.02)");
+        ctx.beginPath();
+        ctx.moveTo(pts[0][0], H);
+        for (const [x, y] of pts) ctx.lineTo(x, y);
+        ctx.lineTo(pts[pts.length - 1][0], H);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+      }
+      ctx.save();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.width || 1.8;
+      if (s.dashed) ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      pts.forEach(([x, y], idx) => (idx === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.strokeStyle = `rgba(${borderRgb}, 0.65)`;
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+  }
+
+  function renderMcDeck(m) {
+    if (!m || !el("mc-perf-deck")) return;
+    hist.push(m);
+    if (hist.length > MAX_PTS) hist.shift();
+
+    const vTot = Number(m.vram_total_gib) || 16;
+    const gTot = Number(m.gtt_total_gib) || 15.6;
+    const rTot = Number(m.ram_total_gib) || 32;
+    const vUsed = Number(m.vram_used_gib) || 0;
+    const gUsed = Number(m.gtt_used_gib) || 0;
+    const rUsed = Number(m.ram_used_gib) || 0;
+    const gpuPct = Number(m.gpu_percent) || 0;
+    const cpuPct = Number(m.cpu_percent) || 0;
+    const ramPct = (rUsed / rTot) * 100;
+
+    // Update top HUD pills too so header stays in sync when on Tab 03
+    if (el("p-gpu")) el("p-gpu").textContent = `GPU ${Math.round(gpuPct)}%`;
+    if (el("p-vram")) el("p-vram").textContent = `VRAM ${vUsed.toFixed(2)}/${vTot.toFixed(0)}G`;
+    if (el("p-cpu")) el("p-cpu").textContent = `CPU ${cpuPct.toFixed(0)}%`;
+    if (el("p-temp")) el("p-temp").textContent = `GPU ${m.gpu_edge_c ?? "-"}°C · CPU ${m.cpu_temp_c ?? "-"}°C`;
+
+    // Chart headers
+    if (el("mc-lbl-gpu")) el("mc-lbl-gpu").textContent = `${Math.round(gpuPct)}%`;
+    if (el("mc-lbl-vram")) el("mc-lbl-vram").textContent = `${vUsed.toFixed(2)} / ${vTot.toFixed(1)} GiB · GTT ${gUsed.toFixed(2)} GiB`;
+    if (el("mc-lbl-cpu")) el("mc-lbl-cpu").textContent = `${cpuPct.toFixed(1)}% · ${m.cpu_freq_ghz ?? "-"} GHz`;
+    if (el("mc-lbl-ram")) el("mc-lbl-ram").textContent = `${rUsed.toFixed(2)} / ${rTot.toFixed(1)} GiB (${Math.round(ramPct)}%)`;
+
+    // Right-hand Mission Center readout
+    if (el("mc-s-util")) el("mc-s-util").textContent = `${Math.round(gpuPct)}%`;
+    if (el("mc-s-sclk")) el("mc-s-sclk").textContent = `${m.gpu_sclk_ghz != null ? m.gpu_sclk_ghz.toFixed(2) : "-"} GHz / ${m.gpu_sclk_max_ghz != null ? m.gpu_sclk_max_ghz.toFixed(2) : "-"} GHz`;
+    if (el("mc-s-pwr")) el("mc-s-pwr").textContent = `${m.gpu_power_w != null ? Math.round(m.gpu_power_w) : "-"} W / ${m.gpu_power_cap_w != null ? Math.round(m.gpu_power_cap_w) : "-"} W`;
+    if (el("mc-s-vram")) el("mc-s-vram").textContent = `${vUsed.toFixed(2)} GiB / ${vTot.toFixed(1)} GiB`;
+    if (el("mc-s-gtt")) {
+      const gTxt = gUsed < 1 ? `${Math.round(gUsed * 1024)} MiB` : `${gUsed.toFixed(2)} GiB`;
+      el("mc-s-gtt").textContent = `${gTxt} / ${gTot.toFixed(1)} GiB`;
+    }
+    if (el("mc-s-mclk")) el("mc-s-mclk").textContent = `${m.gpu_mclk_ghz != null ? m.gpu_mclk_ghz.toFixed(2) : "-"} GHz / ${m.gpu_mclk_max_ghz != null ? m.gpu_mclk_max_ghz.toFixed(2) : "-"} GHz`;
+    if (el("mc-s-temp")) el("mc-s-temp").textContent = `${m.gpu_edge_c != null ? Math.round(m.gpu_edge_c) : "-"} °C`;
+    if (el("mc-s-temp-sub")) {
+      const memT = m.gpu_mem_c != null ? `${Math.round(m.gpu_mem_c)}°C` : "-";
+      el("mc-s-temp-sub").textContent = `Hotspot ${m.gpu_hotspot_c != null ? Math.round(m.gpu_hotspot_c) : "-"}°C · VRAM ${memT} · Fan ${m.gpu_fan_rpm ?? 0} RPM`;
+    }
+    if (el("mc-s-cpu")) el("mc-s-cpu").textContent = `${m.cpu_freq_ghz != null ? m.cpu_freq_ghz.toFixed(2) : "-"} GHz · ${m.cpu_temp_c != null ? m.cpu_temp_c.toFixed(1) : "-"} °C`;
+    if (el("mc-s-mem-sub")) el("mc-s-mem-sub").textContent = `Cache ${fmtGiB(m.ram_cached_gib)} · Swap ${m.swap_used_gib ?? 0}/${m.swap_total_gib ?? 0}G · Load ${m.load_avg || "-"}`;
+    if (el("mc-k-pcie-cur")) el("mc-k-pcie-cur").textContent = m.gpu_pcie_cur || "-";
+    if (el("mc-k-pcie-max")) el("mc-k-pcie-max").textContent = m.gpu_pcie_max || "-";
+    if (el("mc-k-pci-slot")) el("mc-k-pci-slot").textContent = m.gpu_pci_slot || "-";
+    if (el("mc-k-driver")) el("mc-k-driver").textContent = m.gpu_driver || "amdgpu";
+
+    // Draw HiDPI charts
+    drawAreaChart("mc-cv-gpu", [
+      { get: (pt) => pt.gpu_percent, color: "#ef4444", fill: true, fillTop: "rgba(239,68,68,0.34)", fillBot: "rgba(239,68,68,0.03)" },
+    ], 100, "239, 68, 68");
+
+    drawAreaChart("mc-cv-vram", [
+      { get: (pt) => pt.vram_used_gib, color: "#ef4444", fill: true, fillTop: "rgba(239,68,68,0.28)", fillBot: "rgba(239,68,68,0.02)" },
+      { get: (pt) => pt.gtt_used_gib, color: "#38bdf8", dashed: true, width: 1.7 },
+    ], Math.max(vTot, gTot), "239, 68, 68");
+
+    drawAreaChart("mc-cv-cpu", [
+      { get: (pt) => pt.cpu_percent, color: "#10b981", fill: true, fillTop: "rgba(16,185,129,0.30)", fillBot: "rgba(16,185,129,0.02)" },
+    ], 100, "16, 185, 129");
+
+    drawAreaChart("mc-cv-ram", [
+      { get: (pt) => ((Number(pt.ram_used_gib) || 0) / (Number(pt.ram_total_gib) || 32)) * 100, color: "#3b82f6", fill: true, fillTop: "rgba(59,130,246,0.30)", fillBot: "rgba(59,130,246,0.02)" },
+    ], 100, "59, 130, 246");
+
+    // Drives (digits-only temps + live I/O)
+    const dGrid = el("mc-disks-grid");
+    if (dGrid && Array.isArray(m.disks)) {
+      dGrid.innerHTML = m.disks.map((d) => {
+        const tc = d.temp_c;
+        const tCls = tc != null && tc >= 60 ? "hot" : (tc != null && tc >= 48 ? "warm" : "");
+        return `<div class="mc-disk-pill">
+          <div class="mc-disk-top">
+            <strong>${esc(d.name)} <span class="muted">(${esc(d.bus)})</span></strong>
+            <span class="mc-disk-temp ${tCls}">${tc != null ? tc.toFixed(1) + "°C" : "N/A"}</span>
+          </div>
+          <div class="mc-disk-meta">${esc(d.model)} · ${d.size_gb} GB</div>
+          <div class="mc-disk-meta">Busy ${d.busy_pct}% · R ${d.read_mb_s} · W ${d.write_mb_s} MB/s</div>
+        </div>`;
+      }).join("");
+    }
+
+    // Network
+    const nGrid = el("mc-net-grid");
+    if (nGrid && Array.isArray(m.net)) {
+      nGrid.innerHTML = m.net.length ? m.net.map((n) => `
+        <div class="mc-net-pill">
+          <div class="mc-disk-top">
+            <strong>${esc(n.iface)}</strong>
+            <span class="muted" style="font-size:0.7rem">${esc(n.state.toUpperCase())}</span>
+          </div>
+          <div class="mc-disk-meta">R: ${fmtRate(n.rx_kb_s)} · S: ${fmtRate(n.tx_kb_s)}</div>
+        </div>`).join("") : `<div class="muted" style="font-size:0.75rem">No active interfaces</div>`;
+    }
+  }
+
+  async function mcTick() {
+    if (inFlight || document.hidden) return;
+    const panel = el("tab-radar");
+    if (!panel || !panel.classList.contains("active")) return;
+    inFlight = true;
+    try {
+      const m = await api("/diagnostics/live");
+      renderMcDeck(m);
+      if (typeof window.applyLiveMetrics === "function") window.applyLiveMetrics(m);
+    } catch (e) {
+      console.error("mcTick:", e);
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  function syncMcTimer() {
+    if (mcTimer) { clearInterval(mcTimer); mcTimer = null; }
+    const panel = el("tab-radar");
+    const active = !!(panel && panel.classList.contains("active") && mcRateMs > 0 && !document.hidden);
+    window.__mcLiveActive = active;
+    if (!active) return;
+    mcTick();
+    mcTimer = setInterval(mcTick, mcRateMs);
+  }
+
+  // Rate buttons
+  document.querySelectorAll(".mc-rate-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".mc-rate-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      mcRateMs = Number(btn.dataset.rate) || 0;
+      syncMcTimer();
+    });
+  });
+
+  // Auto-start when entering 03 // System Monitor, auto-pause immediately on leaving
+  const radarPanel = el("tab-radar");
+  if (radarPanel) {
+    const obs = new MutationObserver(syncMcTimer);
+    obs.observe(radarPanel, { attributes: true, attributeFilter: ["class"] });
+    document.addEventListener("visibilitychange", syncMcTimer);
+    if (radarPanel.classList.contains("active")) syncMcTimer();
+  }
+})();
