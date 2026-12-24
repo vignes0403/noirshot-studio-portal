@@ -34,8 +34,8 @@
 ## 2. Models (Active vs. Retired)
 | Workload | Role | Active Model / Exact Shared1 Path |
 | :--- | :--- | :--- |
-| Image | Everyday / Mid | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (`Shared1/AI-Models/SDNext/Diffusers/`) |
-| Image | Quality | `OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit` (`Shared1/AI-Models/SDNext/Diffusers/`) |
+| Image | Everyday / Mid | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (`Shared1/AI_Models/SDNext/Diffusers/`) |
+| Image | Quality | `OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit` (`Shared1/AI_Models/SDNext/Diffusers/`) |
 | 3D | Mesh / Matte / Detail | Pixal3D C++ (`Shared1/AI_Models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`Shared1/AI_Models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
 | Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak (`Shared1/AI_Models/Indic-Speak`) |
 | LLM (Local) | Everyday+Vision / Complex | `gemma4:26b-a4b-it-qat` (15 GB, 60.38 tok/s, 97% GPU / 3% CPU) · `qwen4:35b-a3b-q4_K_M` (36 GB, 34.96 tok/s, 4.42/5) |
@@ -52,7 +52,7 @@
 ## 4. Completed (Verified Milestones)
 - **2026-12-08 | 3D Pipeline:** AssetFurnace Pixal3D + BiRefNet-lite + Blender 5.3.0 verified (`output/finish/..._20k.glb` & transparent PNG render).
 - **2026-12-09 | Local LLM + Diagnostics:** `gpt-oss:20b`, `qwen4:35b-a3b-q4_K_M`, Open WebUI, and n8n -> Python diagnostic pipeline verified end-to-end.
-- **2026-12-11 | Image Lineup & Cleanup:** Z-Image Turbo & Qwen Image 2.1 Turbo cached on `Shared1/AI-Models/SDNext/Diffusers/`; 88 orphaned WAN blobs (55.04 GB) + Chatterbox NTFS (3.0 GB) cleared.
+- **2026-12-11 | Image Lineup & Cleanup:** Z-Image Turbo & Qwen Image 2.1 Turbo cached on `Shared1/AI_Models/SDNext/Diffusers/`; 88 orphaned WAN blobs (55.04 GB) + Chatterbox NTFS (3.0 GB) cleared.
 - **2026-12-13 | Documentation Flow:** Option B index + branches, Desktop shortcut, and global `opencode` + `agy` resume-first auto-audit verified at `/home/vigneswaran-m/agent-workspace/studio-docs`.
 
 - **Master Studio Switcher:** `/home/vigneswaran-m/.local/bin/studio` (`image|voice|3d|llm|free|status|new`, non-root, `Shared1` pre-flight verified 2026-12-13)
@@ -70,3 +70,4 @@
 - **2026-12-16 | Production Freeze & Full E2E Verification (`stable-baseline-dec1626`):** Retired local Video/GIF (moved online); fixed `/projects/latest` (HTTP 500) & `/favicon.ico` (HTTP 404); switched project folders to `<slug>_<monDDYY>` (e.g. `verify-3d_dec1626`); added Qwen3-TTS `x_vector_only` auto-fallback, `I2L_BLENDER` + `--skip-paint` for Blender 5.3.0 Linux/ROCm finishing, and restored Qwen Image 2.1 Turbo (`0` broken symlinks). Verified Local Chat, Voice+Image, 3D GLB, and offline Whisper Tamil Dub pre-flight.
 - **2026-12-16 | Recommended & Optional Polish Applied:** Added cached `RealESRGAN_x4plus.pth` front-image pre-upscale before `Pixal3D`, 5-minute `SD.Next` warm-hold timer (auto-cancels on `studio free`), `vignes_ref.txt` sidecar loader for `Qwen3-TTS`, `f3d` native `.glb` viewer, and Blender 5.3.0 `BLENDER_EEVEE` + mipmap cache settings.
 - **2026-12-17 | Efficiency & Cleanup Pass:** Added sysfs path caching + `0.35s` coalescing lock to `get_live_metrics()` and direct sysfs `get_vram_used_mb_fast()` (`0.44 ms`, no `amd-smi` subprocess); cached `/diagnostics/ssd-thermals` (`1.5s`), hoisted `/jobs/active-live` imports/regex, removed duplicate `run_local_llm()` & shadowed `get_storage_status()`, fixed stale Video guide table in `web/index.html`, and paused hidden/off-tab polling & canvas redraws in `web/app.js`.
+- **2026-12-24 | `AI_Models` Unification (Pass 2):** Unified `Shared1/AI-Models` (`SDNext`, `ACE-Music-V1-Flash`) into `Shared1/AI_Models` and updated references across `portal/tools/{api.py,studio_tools.py}` and `studio-docs/STUDIO_STATE.md`. Note: 2026-12-22 Ollama-idle code changes (`chat_store.py`, `planner.py`, and idle-LLM hunks in `api.py`, `studio_tools.py`, `web/index.html`, `web/app.js`, plus `~/.local/bin/studio`) and full `studio-docs` mirror sync remain pending.

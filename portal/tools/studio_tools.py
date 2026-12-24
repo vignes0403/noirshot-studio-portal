@@ -27,7 +27,7 @@ WHISPER_SCRIPT = "/mnt/ai_data/agents/tamil_to_en_srt.py"
 SDNEXT_URL = "http://127.0.0.1:7860"
 ACEMUSIC_BIN = "/home/vigneswaran-m/.local/bin/acemusic"
 ACEMUSIC_URL = "http://127.0.0.1:23765"
-ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash")
+ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash")
 ACEMUSIC_OUT_DIR = Path("/media/vigneswaran-m/Shared1/Music_Bank")
 
 PROJECTS_ROOT = Path("/mnt/ai_data/outputs/projects")
@@ -696,7 +696,7 @@ def get_music_status() -> dict[str, Any]:
 def launch_music_ui() -> dict[str, Any]:
     """Free GPU workloads via `studio music` and start ACE Music V1 Flash on :23765."""
     if not ACEMUSIC_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash is not mounted")
+        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash is not mounted")
     _run_allowlisted([STUDIO_BIN, "music"], timeout=120)
     return get_music_status()
 
@@ -754,7 +754,7 @@ def generate_music_track(
         raise ValueError("Format must be flac, wav, or mp3")
     dur = max(10, min(int(duration), 600))
     if not ACEMUSIC_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash is not mounted")
+        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash is not mounted")
 
     ACEMUSIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
     status = get_music_status()

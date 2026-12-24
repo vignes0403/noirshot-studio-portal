@@ -93,7 +93,7 @@ def list_available_models() -> dict[str, Any]:
         },
         "subtitle_model": "openai/whisper-large-v3 (ROCm offline)",
         "music_models": {
-            "ACE Music V1 Flash": "Vulkan C++ (:23765, Shared1/AI-Models/ACE-Music-V1-Flash)",
+            "ACE Music V1 Flash": "Vulkan C++ (:23765, Shared1/AI_Models/ACE-Music-V1-Flash)",
         },
     }
 
