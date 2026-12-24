@@ -13,6 +13,7 @@ import time
 from datetime import date
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -24,6 +25,10 @@ QWEN_PY = "/mnt/ai_data/environments/qwen3-tts/bin/python"
 QWEN_BATCH_SCRIPT = "/mnt/ai_data/agents/qwen_tts_batch.py"
 WHISPER_SCRIPT = "/mnt/ai_data/agents/tamil_to_en_srt.py"
 SDNEXT_URL = "http://127.0.0.1:7860"
+ACEMUSIC_BIN = "/home/vigneswaran-m/.local/bin/acemusic"
+ACEMUSIC_URL = "http://127.0.0.1:23765"
+ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash")
+ACEMUSIC_OUT_DIR = Path("/media/vigneswaran-m/Shared1/Music_Bank")
 
 PROJECTS_ROOT = Path("/mnt/ai_data/outputs/projects")
 ALLOWED_MEDIA_ROOTS = (
@@ -658,6 +663,154 @@ def launch_assetfurnace_ui() -> dict[str, Any]:
         raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models is not mounted")
     _run_allowlisted([STUDIO_BIN, "3d"], timeout=60)
     return get_assetfurnace_status()
+
+
+def get_music_status() -> dict[str, Any]:
+    """Return live TCP reachability, backend device, and paths for ACE Music V1 Flash (:23765)."""
+    online = False
+    device = "Vulkan0"
+    try:
+        with _af_socket.create_connection(("127.0.0.1", 23765), timeout=0.15):
+            online = True
+    except OSError:
+        online = False
+    if online:
+        try:
+            proc = subprocess.run([ACEMUSIC_BIN, "ps", "--json"], capture_output=True, text=True, timeout=2, check=False)
+            if proc.returncode == 0 and proc.stdout.strip().startswith("{"):
+                info = json.loads(proc.stdout)
+                device = str(info.get("device") or "Vulkan0")
+        except Exception:
+            pass
+    return {
+        "online": online,
+        "port": 23765,
+        "url": ACEMUSIC_URL + "/",
+        "device": device,
+        "models_ready": ACEMUSIC_MODELS_HOME.is_dir() and (ACEMUSIC_MODELS_HOME / "gguf" / "dit.gguf").is_file(),
+        "models_dir": str(ACEMUSIC_MODELS_HOME),
+        "out_dir": str(ACEMUSIC_OUT_DIR),
+    }
+
+
+def launch_music_ui() -> dict[str, Any]:
+    """Free GPU workloads via `studio music` and start ACE Music V1 Flash on :23765."""
+    if not ACEMUSIC_MODELS_HOME.exists():
+        raise RuntimeError("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash is not mounted")
+    _run_allowlisted([STUDIO_BIN, "music"], timeout=120)
+    return get_music_status()
+
+
+def list_music_library(limit: int = 20) -> list[dict[str, Any]]:
+    """List recent generated audio tracks inside Shared1/Music_Bank."""
+    if not ACEMUSIC_OUT_DIR.is_dir():
+        return []
+    exts = {".flac", ".wav", ".mp3"}
+    tracks = sorted(
+        (
+            p
+            for p in ACEMUSIC_OUT_DIR.iterdir()
+            if p.is_file() and p.suffix.lower() in exts
+        ),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    items: list[dict[str, Any]] = []
+    for p in tracks[: max(1, min(limit, 100))]:
+        items.append(
+            {
+                "name": p.name,
+                "rel_path": p.name,
+                "format": p.suffix.lstrip(".").lower(),
+                "audio_url": f"/music/file?path={quote(p.name)}",
+                "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+                "modified": int(p.stat().st_mtime),
+            }
+        )
+    return items
+
+
+def resolve_music_file(rel_path: str) -> Path:
+    """Resolve a track path safely inside Shared1/Music_Bank."""
+    out_root = ACEMUSIC_OUT_DIR.resolve()
+    target = (out_root / rel_path).resolve()
+    if not target.is_relative_to(out_root) or not target.is_file():
+        raise FileNotFoundError("Music file not found")
+    return target
+
+
+def generate_music_track(
+    prompt: str,
+    track_name: str = "noirshot-track",
+    duration: int = 30,
+    fmt: str = "flac",
+    instrumental: bool = True,
+) -> dict[str, Any]:
+    """Ensure ACE Music (:23765) is active and generate a 48 kHz track into Shared1/Music_Bank."""
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        raise ValueError("Prompt cannot be empty")
+    if fmt not in ("flac", "wav", "mp3"):
+        raise ValueError("Format must be flac, wav, or mp3")
+    dur = max(10, min(int(duration), 600))
+    if not ACEMUSIC_MODELS_HOME.exists():
+        raise RuntimeError("/media/vigneswaran-m/Shared1/AI-Models/ACE-Music-V1-Flash is not mounted")
+
+    ACEMUSIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    status = get_music_status()
+    if not status["online"]:
+        launch_music_ui()
+
+    slug = sanitize_slug(track_name) or "noirshot-track"
+    date_tag = dt.datetime.now().strftime("%b%d%y").lower()
+    out_file = ACEMUSIC_OUT_DIR / f"{slug}_{date_tag}.{fmt}"
+    idx = 2
+    while out_file.exists():
+        out_file = ACEMUSIC_OUT_DIR / f"{slug}_{date_tag}_{idx}.{fmt}"
+        idx += 1
+
+    desc = clean_prompt
+    if instrumental and "instrumental" not in desc.lower():
+        desc = f"{desc}, instrumental"
+
+    t0 = time.monotonic()
+    cmd = [
+        ACEMUSIC_BIN,
+        "run",
+        desc,
+        "--duration",
+        str(dur),
+        "--format",
+        fmt,
+        "-o",
+        str(out_file),
+        "--json",
+    ]
+    proc = _run_allowlisted(cmd, timeout=600)
+    if not out_file.is_file():
+        raise RuntimeError("ACE Music finished without creating output audio file")
+
+    meta: dict[str, Any] = {}
+    raw = proc.stdout or ""
+    brace = raw.find("{")
+    if brace != -1:
+        try:
+            meta = json.loads(raw[brace:])
+        except json.JSONDecodeError:
+            meta = {}
+
+    return {
+        "status": "completed",
+        "file": str(out_file),
+        "rel_path": out_file.name,
+        "audio_url": f"/music/file?path={quote(out_file.name)}",
+        "format": fmt,
+        "duration": meta.get("seconds", dur),
+        "size_mb": round(out_file.stat().st_size / (1024 * 1024), 2),
+        "seed": meta.get("seed"),
+        "plan": meta.get("plan"),
+        "elapsed_s": round(time.monotonic() - t0, 2),
+    }
 
 
 def list_assetfurnace_library(limit: int = 20) -> list[dict[str, Any]]:

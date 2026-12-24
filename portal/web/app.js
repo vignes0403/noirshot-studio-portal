@@ -474,10 +474,29 @@ async function renderHudDrawer(mode) {
           <strong style="font-size:0.8rem;color:#e4e8ed">${esc(s.name)} :${s.port}</strong>
           <span class="badge ${s.online ? "b-completed" : "b-failed"}">${s.online ? "ONLINE" : "OFFLINE"}</span>
         </div>
-        <div class="gauge-sub" style="margin-top:6px">${s.online
-          ? `<a class="chip link-chip" href="${esc(s.url)}" target="_blank">OPEN :${s.port} ↗</a>`
-          : esc(s.hint)}</div>
+        <div class="gauge-sub" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${s.online
+          ? `<a class="chip link-chip" href="${esc(s.url)}" target="_blank" rel="noopener">OPEN :${s.port} ↗</a>`
+          : (s.launch_endpoint
+              ? `<button class="btn primary btn-xs" data-dock-launch="${esc(s.launch_endpoint)}" data-dock-name="${esc(s.name)}" type="button">Launch</button><span class="muted">${esc(s.hint)}</span>`
+              : esc(s.hint))}</div>
       </div>`).join("") + `</div>`;
+    box.querySelectorAll("[data-dock-launch]").forEach((btn) => {
+      btn.onclick = async () => {
+        const ep = btn.dataset.dockLaunch;
+        const nm = btn.dataset.dockName || "App";
+        btn.disabled = true;
+        btn.textContent = "Starting…";
+        try {
+          await api(ep, { method: "POST" });
+          activeHudMode = null;
+          await renderHudDrawer("dock");
+        } catch (e) {
+          btn.disabled = false;
+          btn.textContent = "Launch";
+          alert(`${nm} launch failed: ${e.message}`);
+        }
+      };
+    });
   } else {
     const data = await api("/diagnostics/storage");
     const parts = (data.partitions || []).map((p) => {
@@ -587,6 +606,7 @@ if ($("btn-copy-handoff")) {
     "wd-front": "btn-submit-d",
     "wd-back": "btn-submit-d",
     "wd-prompt": "btn-submit-d",
+    "wm-slug": "btn-submit-music",
     "chat-sys": "btn-save-mem",
     "chat-mem": "btn-save-mem",
   };
@@ -658,6 +678,129 @@ if ($("btn-launch-3d")) {
   };
 }
 
+// --- Workflow M: ACE Music V1 Flash Integration ---
+async function refreshMusicStatus() {
+  const el = $("wm-caps");
+  const libEl = $("wm-library");
+  if (el) {
+    try {
+      const s = await api("/music/status");
+      const dev = s.device || "Vulkan0";
+      el.textContent = [
+        s.online ? `MUSIC: READY (:23765) · ${dev}` : `MUSIC: STANDBY · ${dev}`,
+        s.models_ready ? "GGUF Weights: Ready" : "Weights: Missing",
+      ].join(" · ");
+    } catch (e) {
+      el.textContent = "Music status unavailable";
+    }
+  }
+  if (libEl) {
+    try {
+      const lib = await api("/music/library?limit=12");
+      const items = lib.items || [];
+      if (!items.length) {
+        libEl.textContent = "No tracks in Shared1/Music_Bank yet.";
+      } else {
+        libEl.innerHTML = items
+          .map((it) => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0"><a class="btn btn-xs" download href="${esc(it.audio_url)}">${esc(it.name)} (${it.size_mb} MB)</a><audio controls preload="none" src="${esc(it.audio_url)}" style="height:28px;max-width:340px"></audio></div>`)
+          .join("");
+      }
+    } catch (e) {
+      libEl.textContent = `Music library unavailable: ${e.message}`;
+    }
+  }
+}
+refreshMusicStatus();
+
+if ($("btn-refresh-music")) $("btn-refresh-music").onclick = refreshMusicStatus;
+
+if ($("btn-launch-music")) {
+  $("btn-launch-music").onclick = async () => {
+    $("wm-msg").textContent = "Freeing 16 GB VRAM and launching ACE Music (:23765)...";
+    try {
+      const s = await api("/music/launch", { method: "POST" });
+      refreshMusicStatus();
+      $("wm-msg").textContent = `ACE Music active at ${s.url}`;
+      window.open(s.url, "_blank", "noopener");
+    } catch (e) {
+      $("wm-msg").textContent = `ERR: ${e.message}`;
+    }
+  };
+}
+
+if ($("btn-submit-music")) {
+  $("btn-submit-music").onclick = async () => {
+    const prompt = ($("wm-prompt").value || "").trim();
+    if (!prompt) {
+      $("wm-msg").textContent = "ERR: Describe the music or riff first.";
+      return;
+    }
+    const btn = $("btn-submit-music");
+    const slug = ($("wm-slug").value || "").trim() || "noirshot-track";
+    const dur = Number($("wm-duration").value || 30);
+    const fmt = $("wm-format").value || "flac";
+    btn.disabled = true;
+    btn.textContent = "Generating…";
+    $("wm-msg").textContent = `Queued ${dur}s ${fmt.toUpperCase()} on Vulkan0 (check Home & Jobs for live progress)...`;
+    $("wm-player").innerHTML = "";
+    try {
+      const job = await api("/jobs", {
+        method: "POST",
+        body: JSON.stringify({
+          workflow: "music",
+          project_slug: slug,
+          require_approval: false,
+          payload: {
+            prompt,
+            track_name: slug,
+            duration: dur,
+            format: fmt,
+            instrumental: $("wm-inst").checked,
+          },
+        }),
+      });
+      if (typeof loadJobs === "function") loadJobs();
+      let cur = job;
+      while (cur.status === "queued" || cur.status === "running") {
+        await new Promise((res) => setTimeout(res, 1500));
+        cur = await api(`/jobs/${encodeURIComponent(job.id)}`);
+        if (cur.status === "running") {
+          $("wm-msg").textContent = `Running ${job.id} (${dur}s ${fmt.toUpperCase()} via ACE Music Vulkan0)...`;
+        }
+      }
+      if (cur.status !== "completed") {
+        throw new Error(cur.error || `Job ended with status: ${cur.status}`);
+      }
+      const r = cur.result?.music || {};
+      const outDir = cur.project_dir || "/media/vigneswaran-m/Shared1/Music_Bank";
+      const audioUrl = r.audio_url || cur.result?.audio_url || "";
+      const outFile = r.file || cur.result?.output_file || outDir;
+      const bpm = r.plan?.bpm ? ` · ${r.plan.bpm} BPM` : "";
+      const key = r.plan?.keyscale ? ` · ${r.plan.keyscale}` : "";
+      const elapsed = cur.elapsed_s ?? r.elapsed_s ?? "?";
+      $("wm-msg").textContent = `READY (${elapsed}s): ${outFile} (${r.size_mb ?? "?"} MB${bpm}${key})`;
+      $("wm-player").innerHTML =
+        `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">` +
+          (audioUrl ? `<audio controls autoplay src="${esc(audioUrl)}"></audio>` : "") +
+          (audioUrl ? `<a class="btn ok btn-xs" download href="${esc(audioUrl)}">Download ${esc(r.rel_path || "track")}</a>` : "") +
+          `<button class="btn btn-xs" id="btn-open-music-folder" type="button">Open Output Folder</button>` +
+        `</div>`;
+      if ($("btn-open-music-folder")) {
+        $("btn-open-music-folder").onclick = () => window.openProjectFolder(outDir);
+      }
+      refreshMusicStatus();
+      if (typeof loadJobs === "function") loadJobs();
+      if (typeof pollLive === "function") pollLive(true);
+    } catch (e) {
+      $("wm-msg").textContent = `ERR: ${e.message}`;
+      if (typeof loadJobs === "function") loadJobs();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Generate Music";
+    }
+  };
+}
+
 if ($("btn-submit-d")) {
   $("btn-submit-d").onclick = async () => {
     try {
@@ -709,6 +852,7 @@ function friendlyWorkflow(wf) {
     tamil_video_to_dub: "Tamil → English Dub",
     text_or_image_to_video: "Video Generator",
     image_or_prompt_to_3d: "3D Models",
+    music: "Music & Riffs",
   };
   return map[wf] || wf || "Job";
 }
@@ -725,6 +869,7 @@ function friendlyWorkflow(wf) {
     panes.forEach((p) => p.classList.toggle("active", p.id === `gen-pane-${key}`));
     try { localStorage.setItem("noirshot_create_subtab", key); } catch (_) {}
     if (key === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
+    if (key === "music" && typeof refreshMusicStatus === "function") refreshMusicStatus();
   }
 
   tabs.forEach((btn) => {
@@ -885,6 +1030,7 @@ function friendlyWorkflow(wf) {
       tamil_video_to_dub: ["Tamil → English Dub", "wf-dub"],
       text_or_image_to_video: ["Video Generator", "wf-video"],
       image_or_prompt_to_3d: ["3D Models", "wf-3d"],
+      music: ["Music & Riffs", "wf-music"],
     };
     const [label, cls] = map[wf] || [wf || "Job", "wf-voice"];
     return `<span class="wf-tag ${cls}">${esc(label)}</span>`;
@@ -1005,11 +1151,12 @@ function friendlyWorkflow(wf) {
         </div>`;
 
       const audioHtml = (files.audio || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><audio controls src="/media?path=${encodeURIComponent(f)}"></audio></div>`).join("");
+      const musicHtml = (files.music_audio || []).map((m) => `<div style="margin-top:8px"><div class="muted">${esc(m.name)}</div><div class="row-inline" style="gap:8px;flex-wrap:wrap;margin-top:4px"><audio controls src="${esc(m.audio_url)}"></audio><a class="btn ok btn-xs" download href="${esc(m.audio_url)}">Download</a></div></div>`).join("");
       const videoHtml = (files.videos || []).map((f) => `<div style="margin-top:8px"><div class="muted">${esc(f.split("/").pop())}</div><video controls playsinline style="max-height:240px;width:100%;border-radius:6px;margin-top:4px" src="/media?path=${encodeURIComponent(f)}"></video></div>`).join("");
       const imgHtml = (files.images || []).map((f) => `<img class="preview-img" style="max-height:240px;object-fit:contain" src="/media?path=${encodeURIComponent(f)}" />`).join("");
       const glbHtml = (files.models || []).map((f) => `<a class="btn ok" style="margin:6px 6px 0 0;display:inline-block" download href="/media?path=${encodeURIComponent(f)}">Download 3D GLB: ${esc(f.split("/").pop())}</a>`).join("");
       const subHtml = (files.subtitles || []).map((f) => `<span class="stage-pill">${esc(f.split("/").pop())}</span>`).join(" ");
-      const hasMedia = !!(audioHtml || videoHtml || imgHtml || glbHtml || subHtml);
+      const hasMedia = !!(audioHtml || musicHtml || videoHtml || imgHtml || glbHtml || subHtml);
 
       const stagesTable = (job.stages || []).length
         ? `<table><tr><th>Stage</th><th>Status</th><th>VRAM MB</th><th>Time</th></tr>` +
@@ -1023,7 +1170,7 @@ function friendlyWorkflow(wf) {
         </div>
         ${actions}
         ${job.error ? `<div class="status-msg" style="color:#fca5a5;margin-bottom:8px">ERR: ${esc(job.error)}</div>` : ""}
-        ${hasMedia ? `<div class="stack" style="gap:6px">${subHtml ? `<div>${subHtml}</div>` : ""}${audioHtml}${videoHtml}${glbHtml ? `<div>${glbHtml}</div>` : ""}${imgHtml}</div>` : `<div class="muted" style="margin:8px 0">No preview files generated yet.</div>`}
+        ${hasMedia ? `<div class="stack" style="gap:6px">${subHtml ? `<div>${subHtml}</div>` : ""}${audioHtml}${musicHtml}${videoHtml}${glbHtml ? `<div>${glbHtml}</div>` : ""}${imgHtml}</div>` : `<div class="muted" style="margin:8px 0">No preview files generated yet.</div>`}
         <details class="adv-telemetry">
           <summary>Advanced Telemetry (${(job.stages || []).length} stages · ${job.elapsed_s != null ? job.elapsed_s + "s" : "pending"})</summary>
           <div class="muted" style="font-size:0.72rem;margin-bottom:6px">Job ID: ${esc(job.id)} · Dir: ${esc(job.project_dir)}</div>

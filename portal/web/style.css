@@ -278,6 +278,7 @@ audio { width: 100%; margin-top: 6px; }
   --mode-dub: #f59e0b;
   --mode-video: #a855f7;
   --mode-3d: #10b981;
+  --mode-music: #ec4899;
   --surface-1: #060a11;
   --surface-2: rgba(11, 18, 30, 0.90);
   --surface-3: rgba(15, 24, 38, 0.92);
@@ -417,10 +418,12 @@ input, textarea, select { background: var(--surface-1); color: var(--text); }
 .gen-tab[data-gen="dub"] { border-left: 3px solid var(--mode-dub); }
 .gen-tab[data-gen="video"] { border-left: 3px solid var(--mode-video); }
 .gen-tab[data-gen="3d"] { border-left: 3px solid var(--mode-3d); }
+.gen-tab[data-gen="music"] { border-left: 3px solid var(--mode-music); }
 .gen-tab[data-gen="voice"].active { border-color: var(--mode-voice); box-shadow: 0 0 16px rgba(22, 143, 255, 0.25); }
 .gen-tab[data-gen="dub"].active { border-color: var(--mode-dub); box-shadow: 0 0 16px rgba(245, 158, 11, 0.25); }
 .gen-tab[data-gen="video"].active { border-color: var(--mode-video); box-shadow: 0 0 16px rgba(168, 85, 247, 0.25); }
 .gen-tab[data-gen="3d"].active { border-color: var(--mode-3d); box-shadow: 0 0 16px rgba(16, 185, 129, 0.25); }
+.gen-tab[data-gen="music"].active { border-color: var(--mode-music); box-shadow: 0 0 16px rgba(236, 72, 153, 0.25); }
 
 .wf-tag {
   display: inline-block;
@@ -435,10 +438,12 @@ input, textarea, select { background: var(--surface-1); color: var(--text); }
 .wf-dub { background: rgba(245,158,11,0.16); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
 .wf-video { background: rgba(168,85,247,0.16); color: #c084fc; border: 1px solid rgba(168,85,247,0.4); }
 .wf-3d { background: rgba(16,185,129,0.16); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+.wf-music { background: rgba(236,72,153,0.16); color: #f472b6; border: 1px solid rgba(236,72,153,0.4); }
 :root[data-theme="daylight"] .wf-voice { color: #1d4ed8; }
 :root[data-theme="daylight"] .wf-dub { color: #b45309; }
 :root[data-theme="daylight"] .wf-video { color: #7e22ce; }
 :root[data-theme="daylight"] .wf-3d { color: #047857; }
+:root[data-theme="daylight"] .wf-music { color: #be185d; }
 
 /* Tab 01 Home Dashboard */
 .home-hero {
@@ -482,10 +487,12 @@ input, textarea, select { background: var(--surface-1); color: var(--text); }
 .m-dub { background: rgba(245,158,11,0.16); color: #fbbf24; border-color: rgba(245,158,11,0.45); }
 .m-video { background: rgba(168,85,247,0.16); color: #c084fc; border-color: rgba(168,85,247,0.45); }
 .m-3d { background: rgba(16,185,129,0.16); color: #34d399; border-color: rgba(16,185,129,0.45); }
+.m-music { background: rgba(236,72,153,0.16); color: #f472b6; border-color: rgba(236,72,153,0.45); }
 :root[data-theme="daylight"] .m-voice { color: #1d4ed8; }
 :root[data-theme="daylight"] .m-dub { color: #b45309; }
 :root[data-theme="daylight"] .m-video { color: #7e22ce; }
 :root[data-theme="daylight"] .m-3d { color: #047857; }
+:root[data-theme="daylight"] .m-music { color: #be185d; }
 
 .home-grid {
   display: grid;
@@ -1042,6 +1049,7 @@ details.chat-settings-drawer summary {
 .tone-purple .flow-wf-badge { background: rgba(168, 85, 247, 0.16); color: #d8b4fe; border-color: rgba(168, 85, 247, 0.4); }
 .tone-amber  .flow-wf-badge { background: rgba(245, 158, 11, 0.16); color: #fcd34d; border-color: rgba(245, 158, 11, 0.4); }
 .tone-emerald .flow-wf-badge { background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(16, 185, 129, 0.4); }
+.tone-pink .flow-wf-badge { background: rgba(236, 72, 153, 0.16); color: #f9a8d4; border-color: rgba(236, 72, 153, 0.4); }
 
 .flow-slug {
   font-family: Inter, Ubuntu, system-ui, sans-serif;

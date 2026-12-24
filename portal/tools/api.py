@@ -7,6 +7,7 @@ import time
 from typing import Any, Literal
 
 from pathlib import Path
+from urllib.parse import quote
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
@@ -17,15 +18,27 @@ from pydantic import BaseModel, Field
 from tools.assistant import process_instruction
 from tools.diagnostics import TOOLS as DIAG_TOOLS, run_diagnostic
 from tools.jobs_db import (
+    claim_next_queued_job,
     create_job,
     finish_job,
     get_job,
     init_db,
     list_jobs,
+    record_stage,
     set_job_approval,
 )
-from tools.studio_tools import IMAGE_MODEL_PRESETS, LLM_MODEL_PRESETS, ensure_project_dir, run_local_llm, sanitize_slug, studio_free, validate_media_input
-from tools.studio_tools import get_assetfurnace_status, launch_assetfurnace_ui, list_assetfurnace_library, resolve_assetfurnace_file
+from tools.studio_tools import ACEMUSIC_OUT_DIR, IMAGE_MODEL_PRESETS, LLM_MODEL_PRESETS, ensure_project_dir, run_local_llm, sanitize_slug, studio_free, validate_media_input
+from tools.studio_tools import (
+    generate_music_track,
+    get_assetfurnace_status,
+    get_music_status,
+    launch_assetfurnace_ui,
+    launch_music_ui,
+    list_assetfurnace_library,
+    list_music_library,
+    resolve_assetfurnace_file,
+    resolve_music_file,
+)
 from tools.catalog import get_live_catalog
 from tools.chat_store import compress_thread_to_memory, create_project, create_thread, get_thread_messages, list_projects, list_threads, send_chat_turn, update_project_memory
 from tools.usage_stats import get_all_usage_stats
@@ -77,9 +90,11 @@ def list_available_models() -> dict[str, Any]:
         "llm_models": LLM_MODEL_PRESETS,
         "voice_models": {
             "English Clone": "Qwen3-TTS-12Hz-1.7B-Base",
-            "Tamil / Tanglish": "Indic-Speak",
         },
         "subtitle_model": "openai/whisper-large-v3 (ROCm offline)",
+        "music_models": {
+            "ACE Music V1 Flash": "Vulkan C++ (:23765, Shared1/AI-Models/ACE-Music-V1-Flash)",
+        },
     }
 
 
@@ -179,8 +194,16 @@ class InstructionRequest(BaseModel):
     instruction: str
 
 
+class MusicGenerateRequest(BaseModel):
+    prompt: str
+    track_name: str = "noirshot-track"
+    duration: int = 30
+    format: Literal["flac", "wav", "mp3"] = "flac"
+    instrumental: bool = True
+
+
 class CreateJobRequest(BaseModel):
-    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d"]
+    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d", "music"]
     project_slug: str = Field(..., min_length=1, max_length=60)
     payload: dict[str, Any]
     require_approval: bool = True
@@ -237,6 +260,78 @@ def api_3d_launch():
         raise HTTPException(status_code=500, detail=str(exc))
 
 
+@app.get("/music/status")
+def api_music_status():
+    return get_music_status()
+
+
+@app.post("/music/launch")
+def api_music_launch():
+    try:
+        return launch_music_ui()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/music/generate")
+def api_music_generate(req: MusicGenerateRequest):
+    slug = sanitize_slug(req.track_name or "noirshot-track")
+    ACEMUSIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
+    job = create_job(
+        workflow="music",
+        project_slug=slug,
+        project_dir=str(ACEMUSIC_OUT_DIR),
+        payload=req.model_dump(),
+        require_approval=False,
+    )
+    job_id = job["id"]
+    from tools.jobs_db import _connect, _now
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET status='running', started_at=?, updated_at=? WHERE id=?",
+            (_now(), _now(), job_id),
+        )
+    record_stage(job_id, "ace_music_flash", "running")
+    t0 = time.monotonic()
+    try:
+        res = generate_music_track(
+            prompt=req.prompt,
+            track_name=req.track_name,
+            duration=req.duration,
+            fmt=req.format,
+            instrumental=req.instrumental,
+        )
+        elapsed = round(time.monotonic() - t0, 2)
+        note_str = f"{res.get('duration')}s {str(res.get('format') or 'flac').upper()} ({res.get('size_mb')} MB)"
+        record_stage(job_id, "ace_music_flash", "completed", artifact_path=res.get("file"), notes=note_str, elapsed_s=elapsed)
+        finish_job(job_id, "completed", result={"music": res, "output_file": res.get("file"), "audio_url": res.get("audio_url"), "project_dir": str(ACEMUSIC_OUT_DIR)}, elapsed_s=elapsed)
+        return {**res, "job_id": job_id}
+    except ValueError as exc:
+        elapsed = round(time.monotonic() - t0, 2)
+        record_stage(job_id, "ace_music_flash", "failed", notes=str(exc)[:400], elapsed_s=elapsed)
+        finish_job(job_id, "failed", error=str(exc), elapsed_s=elapsed)
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        elapsed = round(time.monotonic() - t0, 2)
+        record_stage(job_id, "ace_music_flash", "failed", notes=str(exc)[:400], elapsed_s=elapsed)
+        finish_job(job_id, "failed", error=str(exc), elapsed_s=elapsed)
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/music/library")
+def api_music_library(limit: int = 20):
+    return {"items": list_music_library(limit=limit)}
+
+
+@app.get("/music/file")
+def api_music_file(path: str):
+    try:
+        target = resolve_music_file(path)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Music file not found")
+    return FileResponse(str(target), filename=target.name)
+
+
 @app.get("/3d/library")
 def api_3d_library(limit: int = 20):
     return {"items": list_assetfurnace_library(limit=limit)}
@@ -270,6 +365,17 @@ def api_create_job(req: CreateJobRequest):
     elif req.workflow == "image_or_prompt_to_3d":
         if not (payload.get("input_image") or "").strip() and not (payload.get("prompt") or "").strip():
             raise HTTPException(status_code=400, detail="Provide payload.input_image or payload.prompt for 3D workflow")
+    elif req.workflow == "music":
+        if not (payload.get("prompt") or "").strip():
+            raise HTTPException(status_code=400, detail="Provide payload.prompt for Music workflow")
+        ACEMUSIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
+        return create_job(
+            workflow=req.workflow,
+            project_slug=slug,
+            project_dir=str(ACEMUSIC_OUT_DIR),
+            payload=payload,
+            require_approval=req.require_approval,
+        )
     else:
         if not payload.get("script_lines") and not payload.get("still_prompts"):
             raise HTTPException(status_code=400, detail="Provide script_lines or still_prompts")
@@ -313,13 +419,17 @@ def api_active_job_live():
         "script_to_assets": "Voice & Images",
         "tamil_video_to_dub": "Tamil -> English Dub",
         "image_to_3d": "3D Asset Studio",
+        "image_or_prompt_to_3d": "3D Asset Studio",
         "assetfurnace_3d": "3D Asset Studio",
+        "music": "Music & Riffs",
     }
     wf_colors = {
         "script_to_assets": "cyan",
         "tamil_video_to_dub": "amber",
         "image_to_3d": "emerald",
+        "image_or_prompt_to_3d": "emerald",
         "assetfurnace_3d": "emerald",
+        "music": "pink",
     }
 
     if wf == "script_to_assets":
@@ -337,6 +447,11 @@ def api_active_job_live():
         ]
         if payload.get("synthesize_dub", True):
             flow_steps.append({"key": "qwen_tts_dub", "label": "Voice Dub"})
+    elif wf == "music":
+        flow_steps = [
+            {"key": "queued", "label": "Queued"},
+            {"key": "ace_music_flash", "label": "ACE Music (Vulkan0)"},
+        ]
     else:
         flow_steps = [{"key": "queued", "label": "Queued"}]
         for st in stages:
@@ -432,6 +547,13 @@ def api_active_job_live():
         detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/assetfurnace.log"))
         if not detail_line:
             detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/control-api.log"))
+    elif wf == "music" or "music" in str(current_stage_name).lower():
+        log_source = "ACE Music"
+        detail_line, log_age_s = _read_last_meaningful(Path.home() / ".config/acemusic/service.log")
+        if not detail_line:
+            detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/music.log"))
+        if not detail_line:
+            detail_line = "Starting ACE Music V1 Flash (Vulkan0) and rendering 48 kHz audio..."
     else:
         log_source = "Worker"
         detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/control-api.log"))
@@ -601,6 +723,26 @@ def api_job_files(job_id: str):
     job = get_job(job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if job.get("workflow") == "music":
+        music_audio: list[dict[str, str]] = []
+        res = job.get("result") or {}
+        music_res = res.get("music") if isinstance(res.get("music"), dict) else {}
+        cand = music_res.get("rel_path") or res.get("output_file") or music_res.get("file")
+        if not cand:
+            for st in job.get("stages") or []:
+                if st.get("artifact_path"):
+                    cand = st["artifact_path"]
+                    break
+        if cand:
+            try:
+                target = resolve_music_file(Path(str(cand)).name)
+                music_audio.append({
+                    "name": target.name,
+                    "audio_url": f"/music/file?path={quote(target.name)}",
+                })
+            except FileNotFoundError:
+                pass
+        return {"audio": [], "music_audio": music_audio, "images": [], "subtitles": [], "videos": [], "models": [], "provenance": []}
     pdir = Path(job["project_dir"]).resolve()
     if not pdir.is_relative_to(PROJECTS_ROOT) or not pdir.exists():
         return {"audio": [], "images": [], "subtitles": []}
@@ -793,6 +935,7 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
     import subprocess
 
     root = Path("/mnt/ai_data/outputs/projects").resolve()
+    music_root = ACEMUSIC_OUT_DIR.resolve()
     raw_path = (req.path or "").strip() if req else ""
     if raw_path:
         target = Path(raw_path).resolve()
@@ -800,7 +943,8 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
         latest_link = root / "latest"
         target = latest_link.resolve() if latest_link.exists() else root
 
-    if not target.is_relative_to(root) or not target.is_dir():
+    allowed = (target.is_relative_to(root) or target.is_relative_to(music_root))
+    if not allowed or not target.is_dir():
         raise HTTPException(status_code=400, detail="Folder not permitted or not found")
 
     opener = shutil.which("xdg-open") or shutil.which("nautilus")

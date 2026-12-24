@@ -128,6 +128,7 @@
                 <button class="mode-pill m-voice" data-jump-gen="voice" type="button">Voice &amp; Img</button>
                 <button class="mode-pill m-dub" data-jump-gen="dub" type="button">Tamil Dub</button>
                 <button class="mode-pill m-3d" data-jump-gen="3d" type="button">3D GLB</button>
+                <button class="mode-pill m-music" data-jump-gen="music" type="button">Music &amp; Riffs</button>
               </div>
             </div>
           </div>
@@ -213,6 +214,10 @@
             <button class="gen-tab" data-gen="3d" type="button">
               <span class="gen-tab-title">3D Models</span>
               <span class="gen-tab-sub">Image / Text → .GLB</span>
+            </button>
+            <button class="gen-tab" data-gen="music" type="button">
+              <span class="gen-tab-title">Music &amp; Riffs</span>
+              <span class="gen-tab-sub">Prompt → 48 kHz .FLAC</span>
             </button>
           </div>
 
@@ -389,6 +394,56 @@
               <div id="wd-library" class="muted">Loading AssetFurnace library...</div>
             </div>
           </div>
+          </div>
+
+          <div class="gen-pane" id="gen-pane-music">
+            <div class="card">
+              <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+                <div class="card-title" style="margin:0">Music Creator (48 kHz .FLAC)</div>
+                <div class="row-inline" style="gap:8px">
+                  <span class="muted" id="wm-caps">Checking Music stack...</span>
+                  <button class="btn" id="btn-refresh-music" type="button">Refresh</button>
+                  <button class="btn" id="btn-launch-music" type="button">Open Full Music Studio</button>
+                </div>
+              </div>
+              <div class="gen-hint">Generate 48 kHz stereo music or instrumental riffs locally via ACE Music V1 Flash (Vulkan0 · Shared1/Music_Bank).</div>
+              <div class="grid-3">
+                <div>
+                  <label class="lbl">Track Name</label>
+                  <input class="inp" id="wm-slug" value="noirshot-track" />
+                </div>
+                <div>
+                  <label class="lbl">Duration</label>
+                  <select class="inp" id="wm-duration">
+                    <option value="30" selected>30s (Quick Riff)</option>
+                    <option value="60">60s</option>
+                    <option value="90">90s</option>
+                    <option value="120">120s</option>
+                    <option value="150">150s</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">Format</label>
+                  <select class="inp" id="wm-format">
+                    <option value="flac" selected>FLAC (48 kHz Lossless)</option>
+                    <option value="wav">WAV (PCM)</option>
+                    <option value="mp3">MP3</option>
+                  </select>
+                </div>
+              </div>
+              <label class="lbl" style="margin-top:8px">Describe the Music / Riff</label>
+              <textarea class="inp" id="wm-prompt" rows="3" placeholder="Gritty dark electric guitar riff, punchy bassline, tight dry drums, 120 BPM, studio mix"></textarea>
+              <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                <label class="chk"><input type="checkbox" id="wm-inst" checked /> Instrumental (No Vocals)</label>
+                <button class="btn primary" id="btn-submit-music" type="button">Generate Music</button>
+              </div>
+              <div class="status-msg" id="wm-msg"></div>
+              <div id="wm-player" style="margin-top:8px"></div>
+              <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px">
+                <div class="muted" style="margin-bottom:6px"><strong>Saved Music Tracks (Shared1/Music_Bank)</strong></div>
+                <div id="wm-library" class="muted">Loading Music Bank...</div>
+              </div>
+            </div>
           </div>
         </section>
 

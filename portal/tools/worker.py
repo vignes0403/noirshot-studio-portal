@@ -6,6 +6,7 @@ from typing import Any
 from tools.jobs_db import claim_next_queued_job, finish_job, init_db, record_stage, recover_stale_jobs
 from tools.studio_tools import (
     concat_and_normalize_wavs,
+    generate_music_track,
     get_vram_used_mb,
     run_qwen_tts_from_srt,
     run_qwen_tts_lines,
@@ -370,8 +371,35 @@ def _exec_image_or_prompt_to_3d(job: dict[str, Any]) -> dict[str, Any]:
     studio_free()
     return {"3d": res_3d, "project_dir": str(pdir)}
 
+def _exec_music(job: dict[str, Any]) -> dict[str, Any]:
+    job_id = job["id"]
+    payload = job["payload"]
+    done = _completed_stages(job)
+
+    def _stage_music():
+        res = generate_music_track(
+            prompt=str(payload.get("prompt") or ""),
+            track_name=str(payload.get("track_name") or job.get("project_slug") or "noirshot-track"),
+            duration=int(payload.get("duration") or 30),
+            fmt=str(payload.get("format") or "flac"),
+            instrumental=bool(payload.get("instrumental", True)),
+        )
+        note_str = f"{res.get('duration')}s {str(res.get('format') or 'flac').upper()} ({res.get('size_mb')} MB)"
+        return res.get("file"), note_str, res
+
+    res_music = _run_stage(job_id, "ace_music_flash", done, _stage_music)
+    studio_free()
+    return {
+        "music": res_music,
+        "output_file": res_music.get("file"),
+        "audio_url": res_music.get("audio_url"),
+        "project_dir": str(job.get("project_dir") or "/media/vigneswaran-m/Shared1/Music_Bank"),
+    }
+
+
 WORKFLOW_HANDLERS = {
     "image_or_prompt_to_3d": _exec_image_or_prompt_to_3d,
+    "music": _exec_music,
     "script_to_assets": _exec_script_to_assets,
     "tamil_video_to_dub": _exec_tamil_video_to_dub,
 }
