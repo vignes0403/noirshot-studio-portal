@@ -15,6 +15,8 @@ ACEMUSIC_PYTHON="/mnt/ai_data/environments/acemusic/bin/python"
 ACEMUSIC_CPP_DIR="/mnt/ai_data/apps/acemusic-cpp"
 ACEMUSIC_MODELS="/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash"
 ACEMUSIC_OUT="/media/vigneswaran-m/Shared1/Music_Bank"
+COMFYUI_DIR="/mnt/ai_data/environments/comfyui/app"
+COMFYUI_PY="/mnt/ai_data/environments/comfyui/app/venv/bin/python"
 CONTROL_PY="/mnt/ai_data/environments/studio-control/bin/python"
 CONTROL_UVICORN="/mnt/ai_data/environments/studio-control/bin/uvicorn"
 ASSISTANT_DIR="/mnt/ai_data/agents/ubuntu-assistant"
@@ -45,7 +47,7 @@ stop_pattern() {
 unload_ollama() {
   if command -v ollama >/dev/null 2>&1; then
     local models
-    models=$(ollama ps 2>/dev/null | awk 'NR>1 && $1 != "" {print $1}')
+    models=$(ollama ps 2>/dev/null | awk 'NR>1 && $1 != "" {print $1}' || true)
     if [[ -n "$models" ]]; then
       echo "Unloading Ollama models from VRAM..."
       while IFS= read -r m; do
@@ -75,6 +77,7 @@ free_gpu() {
     "$ACEMUSIC_BIN" service stop >/dev/null 2>&1 || true
   fi
   stop_pattern "ACE Music" "[a]cemusic-lm|[a]cemusic-audio|[a]cemusic serve"
+  stop_pattern "ComfyUI" "[c]omfyui/app/venv/bin/python main\.py"
   unload_ollama
   sleep 1
   echo "GPU handoff complete."
@@ -137,6 +140,16 @@ case "${1:-status}" in
       >"$LOG_DIR/music.log" 2>&1
     echo "READY: ACE Music -> http://127.0.0.1:23765/"
     ;;
+  comfyui)
+    check_shared1
+    free_gpu
+    echo "Starting ComfyUI (:8188, ROCm)..."
+    setsid bash -c 'cd "$1" && exec "$2" main.py --listen 127.0.0.1 --port 8188 --reserve-vram 3 --use-pytorch-cross-attention --disable-auto-launch' _ "$COMFYUI_DIR" "$COMFYUI_PY" </dev/null >>"$LOG_DIR/comfyui.log" 2>&1 &
+    wait_port 8188 "ComfyUI" "http://127.0.0.1:8188/" "$LOG_DIR/comfyui.log"
+    ;;
+  comfyui-stop)
+    stop_pattern "ComfyUI" "[c]omfyui/app/venv/bin/python main\.py"
+    ;;
   llm)
     free_gpu
     echo "Local LLM is currently idle (no models installed)."
@@ -154,7 +167,7 @@ case "${1:-status}" in
     ;;
   control)
     if ! ss -ltn 2>/dev/null | grep -q ":8000 "; then
-      nohup env PYTHONPATH="$ASSISTANT_DIR" "$CONTROL_UVICORN" tools.api:app --host 0.0.0.0 --port 8000 >"$LOG_DIR/control-api.log" 2>&1 &
+      setsid env PYTHONPATH="$ASSISTANT_DIR" "$CONTROL_UVICORN" tools.api:app --host 0.0.0.0 --port 8000 </dev/null >>"$LOG_DIR/control-api.log" 2>&1 &
       wait_port 8000 "Studio Control API + MCP" "http://127.0.0.1:8000/health" "$LOG_DIR/control-api.log"
     else
       echo "ALREADY RUNNING: Studio Control API (:8000)"
@@ -178,7 +191,7 @@ case "${1:-status}" in
       echo "Shared1 : NOT MOUNTED"
     fi
     echo "--- Active Studio Ports ---"
-    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8777|11434|8080|5678|23765) " || echo "No studio ports listening"
+    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8188|8777|11434|8080|5678|23765) " || echo "No studio ports listening"
     echo "--- Ollama Loaded ---"
     ollama ps 2>/dev/null || true
     echo "--- Latest Project ---"
@@ -195,6 +208,8 @@ Usage: studio <command>
   studio voice             Free GPU + launch Voice Studio (:7861)
   studio 3d                Free GPU + launch AssetFurnace (:8777)
   studio music             Free GPU + launch ACE Music V1 Flash (:23765)
+  studio comfyui           Free GPU + launch ComfyUI (:8188, ROCm)
+  studio comfyui-stop      Stop ComfyUI (:8188)
   studio llm [gemma|qwen]  Free GPU for Ollama (:11434) / Open WebUI (:8080)
   studio control           Start 0-VRAM Control API (:8000 + /mcp) & Producer Board (:7862)
   studio control-stop      Stop Control API & Producer Board

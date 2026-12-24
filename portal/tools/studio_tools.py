@@ -29,11 +29,21 @@ ACEMUSIC_BIN = "/home/vigneswaran-m/.local/bin/acemusic"
 ACEMUSIC_URL = "http://127.0.0.1:23765"
 ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash")
 ACEMUSIC_OUT_DIR = Path("/media/vigneswaran-m/Shared1/Music_Bank")
+COMFYUI_URL = "http://127.0.0.1:8188"
+COMFYUI_APP_DIR = Path("/mnt/ai_data/environments/comfyui/app")
+COMFYUI_OUT_DIR = COMFYUI_APP_DIR / "output"
+COMFYUI_AUDIO_OUT_DIR = COMFYUI_OUT_DIR / "audio"
+COMFYUI_WORKFLOWS_DIR = COMFYUI_APP_DIR / "user" / "default" / "workflows"
+MATCHERING_PY = "/mnt/ai_data/environments/matchering/venv/bin/python"
+MATCHERING_SCRIPT = "/mnt/ai_data/environments/matchering/master.py"
+MUSIC_MASTERED_DIR = Path("/mnt/ai_data/outputs/music/mastered")
+MUSIC_STEMS_DIR = Path("/mnt/ai_data/outputs/music/stems")
 
 PROJECTS_ROOT = Path("/mnt/ai_data/outputs/projects")
 ALLOWED_MEDIA_ROOTS = (
     Path("/mnt/ai_data/outputs").resolve(),
     Path("/media/vigneswaran-m/Shared1").resolve(),
+    COMFYUI_OUT_DIR.resolve(),
     Path("/tmp").resolve(),
 )
 
@@ -97,6 +107,7 @@ def _run_allowlisted(cmd: list[str], timeout: int = 900) -> subprocess.Completed
 
 def studio_free() -> dict[str, Any]:
     _cancel_sdnext_warm_timer()
+    stop_comfyui()
     _run_allowlisted([STUDIO_BIN, "free"], timeout=60)
     return {"vram_used_mb": get_vram_used_mb()}
 
@@ -700,42 +711,297 @@ def launch_music_ui() -> dict[str, Any]:
     return get_music_status()
 
 
+_MUSIC_LIB_ROOTS: tuple[tuple[str, str, Path], ...] = (
+    ("music_bank", "", ACEMUSIC_OUT_DIR),
+    ("comfyui", "comfyui/", COMFYUI_AUDIO_OUT_DIR),
+    ("mastered", "mastered/", MUSIC_MASTERED_DIR),
+    ("stems", "stems/", MUSIC_STEMS_DIR),
+)
+
+
 def list_music_library(limit: int = 20) -> list[dict[str, Any]]:
-    """List recent generated audio tracks inside Shared1/Music_Bank."""
-    if not ACEMUSIC_OUT_DIR.is_dir():
-        return []
+    """List recent generated, mastered, and stem audio tracks across Music_Bank, ComfyUI, and outputs/music."""
     exts = {".flac", ".wav", ".mp3"}
-    tracks = sorted(
-        (
-            p
-            for p in ACEMUSIC_OUT_DIR.iterdir()
-            if p.is_file() and p.suffix.lower() in exts
-        ),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
+    found: list[tuple[Path, str, str]] = []
+    for source, prefix, root in _MUSIC_LIB_ROOTS:
+        if not root.is_dir():
+            continue
+        iterator = root.rglob("*") if source in ("comfyui", "stems") else root.iterdir()
+        for p in iterator:
+            if p.is_file() and p.suffix.lower() in exts:
+                rel = f"{prefix}{p.relative_to(root).as_posix()}"
+                found.append((p, source, rel))
+    found.sort(key=lambda item: item[0].stat().st_mtime, reverse=True)
     items: list[dict[str, Any]] = []
-    for p in tracks[: max(1, min(limit, 100))]:
+    for p, source, rel in found[: max(1, min(limit, 100))]:
+        st = p.stat()
         items.append(
             {
                 "name": p.name,
-                "rel_path": p.name,
+                "source": source,
+                "rel_path": rel,
+                "path": str(p),
                 "format": p.suffix.lstrip(".").lower(),
-                "audio_url": f"/music/file?path={quote(p.name)}",
-                "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
-                "modified": int(p.stat().st_mtime),
+                "audio_url": f"/music/file?path={quote(rel)}",
+                "size_mb": round(st.st_size / (1024 * 1024), 2),
+                "modified": int(st.st_mtime),
             }
         )
     return items
 
 
 def resolve_music_file(rel_path: str) -> Path:
-    """Resolve a track path safely inside Shared1/Music_Bank."""
-    out_root = ACEMUSIC_OUT_DIR.resolve()
-    target = (out_root / rel_path).resolve()
-    if not target.is_relative_to(out_root) or not target.is_file():
+    """Resolve a track path safely inside Music_Bank, ComfyUI audio output, or outputs/music/{mastered,stems}."""
+    raw = (rel_path or "").strip()
+    if not raw or "\x00" in raw:
         raise FileNotFoundError("Music file not found")
-    return target
+    for source, prefix, root in _MUSIC_LIB_ROOTS:
+        if prefix and raw.startswith(prefix):
+            root_res = root.resolve()
+            sub = raw[len(prefix) :]
+            target = (root_res / sub).resolve()
+            if target.is_relative_to(root_res) and target.is_file():
+                return target
+            raise FileNotFoundError("Music file not found")
+    out_root = ACEMUSIC_OUT_DIR.resolve()
+    target = (out_root / raw).resolve()
+    if target.is_relative_to(out_root) and target.is_file():
+        return target
+    raise FileNotFoundError("Music file not found")
+
+
+_COMFYUI_WORKFLOW_META: dict[str, dict[str, str]] = {
+    "flowB_primary_flash_yue2_bf16.json": {
+        "label": "Flow B: Flash + YuE2 BF16",
+        "role": "primary",
+        "note": "Solo creator primary (per 2026-09-16 waiver in yue2__MODEL_LICENSE)",
+    },
+    "flowA_commercial_flash_bf16.json": {
+        "label": "Flow A: Flash BF16 (Tiled VAE 64/16)",
+        "role": "commercial_backup",
+        "note": "Commercial-safe backup using VAEDecodeAudioTiled (tile=64, overlap=16)",
+    },
+}
+
+
+def get_comfyui_status() -> dict[str, Any]:
+    """Query ComfyUI (:8188) /api/system_stats for online status, device, and VRAM."""
+    online = False
+    device: str | None = None
+    vram_free_mb: float | None = None
+    vram_total_mb: float | None = None
+    comfy_version: str | None = None
+    try:
+        with httpx.Client(timeout=1.0) as client:
+            r = client.get(f"{COMFYUI_URL}/api/system_stats")
+            if r.status_code == 200:
+                online = True
+                data = r.json()
+                sys_info = data.get("system") or {}
+                comfy_version = sys_info.get("comfyui_version")
+                devices = data.get("devices") or []
+                if devices:
+                    d0 = devices[0]
+                    device = str(d0.get("name") or d0.get("type") or "")
+                    if d0.get("vram_free") is not None:
+                        vram_free_mb = round(float(d0["vram_free"]) / (1024 * 1024), 1)
+                    if d0.get("vram_total") is not None:
+                        vram_total_mb = round(float(d0["vram_total"]) / (1024 * 1024), 1)
+    except Exception:
+        online = False
+    return {
+        "online": online,
+        "port": 8188,
+        "url": f"{COMFYUI_URL}/",
+        "version": comfy_version,
+        "device": device,
+        "vram_free_mb": vram_free_mb,
+        "vram_total_mb": vram_total_mb,
+        "gpu_vram_used_mb": get_vram_used_mb(),
+        "workflows_dir": str(COMFYUI_WORKFLOWS_DIR),
+        "audio_out_dir": str(COMFYUI_AUDIO_OUT_DIR),
+    }
+
+
+def list_comfyui_workflows() -> dict[str, Any]:
+    """List saved ComfyUI workflow JSONs plus built-in ACE-Step 1.5 XL Base note."""
+    items: list[dict[str, Any]] = []
+    if COMFYUI_WORKFLOWS_DIR.is_dir():
+        for p in sorted(COMFYUI_WORKFLOWS_DIR.glob("*.json")):
+            meta = _COMFYUI_WORKFLOW_META.get(p.name, {})
+            items.append(
+                {
+                    "filename": p.name,
+                    "path": str(p),
+                    "label": meta.get("label", p.stem.replace("_", " ").title()),
+                    "role": meta.get("role", "custom"),
+                    "note": meta.get("note", "Saved ComfyUI workflow"),
+                    "size_bytes": p.stat().st_size,
+                }
+            )
+    return {
+        "workflows_dir": str(COMFYUI_WORKFLOWS_DIR),
+        "workflows": items,
+        "builtin_models": [
+            {
+                "name": "ACE-Step 1.5 XL Base",
+                "role": "editing_lora",
+                "note": "Installed for audio editing and LoRA workflows via built-in ComfyUI templates",
+            }
+        ],
+    }
+
+
+def launch_comfyui() -> dict[str, Any]:
+    """Free GPU workloads and launch ComfyUI on :8188 via studio CLI."""
+    _run_allowlisted([STUDIO_BIN, "comfyui"], timeout=120)
+    return get_comfyui_status()
+
+
+def stop_comfyui() -> dict[str, Any]:
+    """Stop ComfyUI (:8188) cleanly via studio CLI."""
+    try:
+        _run_allowlisted([STUDIO_BIN, "comfyui-stop"], timeout=30)
+    except Exception:
+        pass
+    return get_comfyui_status()
+
+
+def free_comfyui_vram() -> dict[str, Any]:
+    """Ask running ComfyUI (:8188) to unload models and free cached VRAM via POST /api/free."""
+    status = get_comfyui_status()
+    if not status["online"]:
+        return {"ok": False, "reason": "ComfyUI is offline", "status": status}
+    with httpx.Client(timeout=15.0) as client:
+        r = client.post(
+            f"{COMFYUI_URL}/api/free",
+            json={"unload_models": True, "free_memory": True},
+        )
+        r.raise_for_status()
+    time.sleep(0.5)
+    return {"ok": True, "status": get_comfyui_status()}
+
+
+def run_matchering(
+    target_path: str,
+    reference_path: str,
+    out_name: str = "mastered",
+) -> dict[str, Any]:
+    """Run CPU-only Matchering 2.0.6 mastering and write 16-bit & 24-bit WAV outputs."""
+    target = validate_media_input(target_path)
+    reference = validate_media_input(reference_path)
+    if not Path(MATCHERING_PY).is_file() or not Path(MATCHERING_SCRIPT).is_file():
+        raise RuntimeError("Matchering environment or master.py not found")
+    MUSIC_MASTERED_DIR.mkdir(parents=True, exist_ok=True)
+    safe = sanitize_slug(out_name or f"{target.stem}_master")
+    ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    prefix = MUSIC_MASTERED_DIR / f"{safe}_{ts}"
+    out_16 = Path(f"{prefix}_16bit.wav")
+    out_24 = Path(f"{prefix}_24bit.wav")
+    t0 = time.monotonic()
+    _run_allowlisted([MATCHERING_PY, MATCHERING_SCRIPT, str(target), str(reference), str(prefix)], timeout=600)
+    if not out_16.is_file() or not out_24.is_file():
+        raise RuntimeError("Matchering completed without creating both 16-bit and 24-bit WAV files")
+    rel_16 = f"mastered/{out_16.name}"
+    rel_24 = f"mastered/{out_24.name}"
+    return {
+        "status": "completed",
+        "target": str(target),
+        "reference": str(reference),
+        "output_16bit": str(out_16),
+        "output_24bit": str(out_24),
+        "audio_url_16bit": f"/music/file?path={quote(rel_16)}",
+        "audio_url_24bit": f"/music/file?path={quote(rel_24)}",
+        "output_file": str(out_24),
+        "audio_url": f"/music/file?path={quote(rel_24)}",
+        "out_dir": str(MUSIC_MASTERED_DIR),
+        "size_mb_16bit": round(out_16.stat().st_size / (1024 * 1024), 2),
+        "size_mb_24bit": round(out_24.stat().st_size / (1024 * 1024), 2),
+        "elapsed_s": round(time.monotonic() - t0, 2),
+    }
+
+
+def _find_or_upload_acemusic_song(song: Path) -> str:
+    """Return an ACE Music library song ID for `song`, uploading it if absent."""
+    proc = subprocess.run([ACEMUSIC_BIN, "list", "--json"], capture_output=True, text=True, timeout=30, check=False)
+    if proc.returncode == 0 and proc.stdout.strip():
+        raw = proc.stdout.strip()
+        try:
+            data = json.loads(raw)
+            rows = data if isinstance(data, list) else data.get("songs") or data.get("items") or []
+            for row in rows:
+                if isinstance(row, dict) and (
+                    row.get("title") == song.stem
+                    or row.get("title") == song.name
+                    or str(row.get("source_path") or "") == str(song)
+                ):
+                    sid = str(row.get("id") or "").strip()
+                    if sid:
+                        return sid
+        except json.JSONDecodeError:
+            pass
+    up = _run_allowlisted([ACEMUSIC_BIN, "upload", "--json", str(song)], timeout=120)
+    raw = (up.stdout or "").strip()
+    brace = raw.find("{")
+    if brace != -1:
+        try:
+            info = json.loads(raw[brace:])
+            sid = str(info.get("id") or info.get("song_id") or "").strip()
+            if sid:
+                return sid
+        except json.JSONDecodeError:
+            pass
+    return song.stem
+
+
+def run_stem_separation(song_path: str, fmt: str = "flac") -> dict[str, Any]:
+    """Run ACE Music stem separation on a validated audio file into outputs/music/stems/<safe>_<ts>/."""
+    song = validate_media_input(song_path)
+    clean_fmt = (fmt or "flac").lower().strip()
+    if clean_fmt not in {"flac", "wav"}:
+        raise ValueError("Format must be flac or wav")
+    if not Path(ACEMUSIC_BIN).is_file():
+        raise RuntimeError("acemusic CLI not found")
+    if not get_music_status()["online"]:
+        launch_music_ui()
+    MUSIC_STEMS_DIR.mkdir(parents=True, exist_ok=True)
+    safe = sanitize_slug(song.stem)
+    ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    out_dir = MUSIC_STEMS_DIR / f"{safe}_{ts}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    t0 = time.monotonic()
+    song_ref = _find_or_upload_acemusic_song(song)
+    proc = _run_allowlisted(
+        [ACEMUSIC_BIN, "separate", "--format", clean_fmt, "-o", str(out_dir), "--json", song_ref],
+        timeout=900,
+    )
+    stems = sorted(p for p in out_dir.iterdir() if p.is_file() and p.suffix.lower() in {".flac", ".wav"})
+    meta: dict[str, Any] = {}
+    raw = proc.stdout or ""
+    brace = raw.find("{")
+    if brace != -1:
+        try:
+            meta = json.loads(raw[brace:])
+        except json.JSONDecodeError:
+            meta = {}
+    return {
+        "status": "completed",
+        "source": str(song),
+        "song_ref": song_ref,
+        "format": clean_fmt,
+        "out_dir": str(out_dir),
+        "stems": [
+            {
+                "name": p.name,
+                "path": str(p),
+                "audio_url": f"/music/file?path={quote('stems/' + p.relative_to(MUSIC_STEMS_DIR).as_posix())}",
+                "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+            }
+            for p in stems
+        ],
+        "meta": meta,
+        "elapsed_s": round(time.monotonic() - t0, 2),
+    }
 
 
 def generate_music_track(

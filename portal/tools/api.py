@@ -29,15 +29,22 @@ from tools.jobs_db import (
 )
 from tools.studio_tools import ACEMUSIC_OUT_DIR, IMAGE_MODEL_PRESETS, LLM_MODEL_PRESETS, ensure_project_dir, run_local_llm, sanitize_slug, studio_free, validate_media_input
 from tools.studio_tools import (
+    MUSIC_MASTERED_DIR,
+    MUSIC_STEMS_DIR,
+    free_comfyui_vram,
     generate_music_track,
     get_assetfurnace_status,
+    get_comfyui_status,
     get_music_status,
     launch_assetfurnace_ui,
+    launch_comfyui,
     launch_music_ui,
     list_assetfurnace_library,
+    list_comfyui_workflows,
     list_music_library,
     resolve_assetfurnace_file,
     resolve_music_file,
+    stop_comfyui,
 )
 from tools.catalog import get_live_catalog
 from tools.chat_store import compress_thread_to_memory, create_project, create_thread, get_thread_messages, list_projects, list_threads, send_chat_turn, update_project_memory
@@ -93,7 +100,10 @@ def list_available_models() -> dict[str, Any]:
         },
         "subtitle_model": "openai/whisper-large-v3 (ROCm offline)",
         "music_models": {
-            "ACE Music V1 Flash": "Vulkan C++ (:23765, Shared1/AI_Models/ACE-Music-V1-Flash)",
+            "Flow B: Flash + YuE2 BF16 (Primary)": "ComfyUI v0.50.0 (:8188, solo creator waiver in yue2__MODEL_LICENSE)",
+            "Flow A: Flash BF16 (Commercial Backup)": "ComfyUI v0.50.0 (:8188, VAEDecodeAudioTiled 64/16)",
+            "ACE-Step 1.5 XL Base": "ComfyUI v0.50.0 (:8188, editing / LoRA)",
+            "ACE Music V1 Flash (Legacy)": "Vulkan C++ (:23765, Shared1/AI_Models/ACE-Music-V1-Flash)",
         },
     }
 
@@ -202,8 +212,19 @@ class MusicGenerateRequest(BaseModel):
     instrumental: bool = True
 
 
+class MusicMasterRequest(BaseModel):
+    target_path: str
+    reference_path: str
+    out_name: str = "mastered"
+
+
+class MusicSeparateRequest(BaseModel):
+    song_path: str
+    format: Literal["flac", "wav"] = "flac"
+
+
 class CreateJobRequest(BaseModel):
-    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d", "music"]
+    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d", "music", "music_master", "music_stems"]
     project_slug: str = Field(..., min_length=1, max_length=60)
     payload: dict[str, Any]
     require_approval: bool = True
@@ -271,6 +292,72 @@ def api_music_launch():
         return launch_music_ui()
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/comfyui/status")
+def api_comfyui_status():
+    return get_comfyui_status()
+
+
+@app.post("/comfyui/launch")
+def api_comfyui_launch():
+    try:
+        return launch_comfyui()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/comfyui/stop")
+def api_comfyui_stop():
+    return stop_comfyui()
+
+
+@app.post("/comfyui/free-vram")
+def api_comfyui_free_vram():
+    try:
+        return free_comfyui_vram()
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.get("/comfyui/workflows")
+def api_comfyui_workflows():
+    return list_comfyui_workflows()
+
+
+@app.post("/music/master")
+def api_music_master(req: MusicMasterRequest):
+    try:
+        target = validate_media_input(req.target_path)
+        reference = validate_media_input(req.reference_path)
+    except (FileNotFoundError, PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    slug = sanitize_slug(req.out_name or f"{target.stem}_master")
+    MUSIC_MASTERED_DIR.mkdir(parents=True, exist_ok=True)
+    return create_job(
+        workflow="music_master",
+        project_slug=slug,
+        project_dir=str(MUSIC_MASTERED_DIR),
+        payload={"target_path": str(target), "reference_path": str(reference), "out_name": slug},
+        require_approval=False,
+    )
+
+
+@app.post("/music/separate")
+def api_music_separate(req: MusicSeparateRequest):
+    try:
+        song = validate_media_input(req.song_path)
+    except (FileNotFoundError, PermissionError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    slug = sanitize_slug(f"{song.stem}_stems")
+    MUSIC_STEMS_DIR.mkdir(parents=True, exist_ok=True)
+    return create_job(
+        workflow="music_stems",
+        project_slug=slug,
+        project_dir=str(MUSIC_STEMS_DIR),
+        payload={"song_path": str(song), "format": req.format},
+        require_approval=False,
+    )
 
 
 @app.post("/music/generate")
@@ -376,6 +463,39 @@ def api_create_job(req: CreateJobRequest):
             payload=payload,
             require_approval=req.require_approval,
         )
+    elif req.workflow == "music_master":
+        if not payload.get("target_path") or not payload.get("reference_path"):
+            raise HTTPException(status_code=400, detail="Provide payload.target_path and payload.reference_path")
+        try:
+            payload["target_path"] = str(validate_media_input(str(payload["target_path"])))
+            payload["reference_path"] = str(validate_media_input(str(payload["reference_path"])))
+        except (FileNotFoundError, PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        MUSIC_MASTERED_DIR.mkdir(parents=True, exist_ok=True)
+        return create_job(
+            workflow=req.workflow,
+            project_slug=slug,
+            project_dir=str(MUSIC_MASTERED_DIR),
+            payload=payload,
+            require_approval=False,
+        )
+    elif req.workflow == "music_stems":
+        if not payload.get("song_path"):
+            raise HTTPException(status_code=400, detail="Provide payload.song_path")
+        try:
+            payload["song_path"] = str(validate_media_input(str(payload["song_path"])))
+        except (FileNotFoundError, PermissionError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if str(payload.get("format") or "flac").lower() not in {"flac", "wav"}:
+            raise HTTPException(status_code=400, detail="format must be flac or wav")
+        MUSIC_STEMS_DIR.mkdir(parents=True, exist_ok=True)
+        return create_job(
+            workflow=req.workflow,
+            project_slug=slug,
+            project_dir=str(MUSIC_STEMS_DIR),
+            payload=payload,
+            require_approval=False,
+        )
     else:
         if not payload.get("script_lines") and not payload.get("still_prompts"):
             raise HTTPException(status_code=400, detail="Provide script_lines or still_prompts")
@@ -422,6 +542,8 @@ def api_active_job_live():
         "image_or_prompt_to_3d": "3D Asset Studio",
         "assetfurnace_3d": "3D Asset Studio",
         "music": "Music & Riffs",
+        "music_master": "Music Master (Matchering)",
+        "music_stems": "Stem Separation",
     }
     wf_colors = {
         "script_to_assets": "cyan",
@@ -430,6 +552,8 @@ def api_active_job_live():
         "image_or_prompt_to_3d": "emerald",
         "assetfurnace_3d": "emerald",
         "music": "pink",
+        "music_master": "pink",
+        "music_stems": "pink",
     }
 
     if wf == "script_to_assets":
@@ -451,6 +575,16 @@ def api_active_job_live():
         flow_steps = [
             {"key": "queued", "label": "Queued"},
             {"key": "ace_music_flash", "label": "ACE Music (Vulkan0)"},
+        ]
+    elif wf == "music_master":
+        flow_steps = [
+            {"key": "queued", "label": "Queued"},
+            {"key": "matchering_master", "label": "Matchering 2.0 (CPU)"},
+        ]
+    elif wf == "music_stems":
+        flow_steps = [
+            {"key": "queued", "label": "Queued"},
+            {"key": "stem_separation", "label": "ACE Music Stems"},
         ]
     else:
         flow_steps = [{"key": "queued", "label": "Queued"}]

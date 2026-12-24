@@ -2,7 +2,7 @@
 - **Host:** `noirshot-ai` (LAN `192.168.1.14`) | Ubuntu 24.04.5 LTS (Core) / Windows 11 (Backup)
 - **Compute:** Ryzen 7 5700X | 32 GB RAM | RX 9060 XT 16 GB VRAM (ROCm 7.14, PyTorch 2.15.0+rocm7.14)
 - **Agents:** `opencode` (Primary core tasks) | `agy` / Gemini (Backup)
-- **Last Updated:** 2026-12-17
+- **Last Updated:** 2026-12-25
 
 ## Quick Navigation Index
 - **Sections:** [1. Paths](#1-paths-ground-truth) · [2. Models](#2-models-active-vs-retired) · [3. Work in Progress](#3-work-in-progress-active-branches) · [4. Completed](#4-completed-verified-milestones)
@@ -26,6 +26,7 @@
 | SD.Next (Image) | `/mnt/ai_data/environments/sdnext/app` · `http://127.0.0.1:7860` (`./webui.sh --use-rocm --debug --listen --api`) | VERIFIED |
 | AssetFurnace (3D) | `/mnt/ai_data/apps/assetfurnace` · `http://127.0.0.1:8777` (`./lab`) · Blender 5.3.0 `/home/vigneswaran-m/Applications/blender-5.3.0-linux-x64/blender` | VERIFIED |
 | Voice Studio (Qwen3-TTS) | `/mnt/ai_data/environments/qwen3-tts` · `/mnt/ai_data/agents/voice_studio.py` · Mic `plughw:1,0` · Port: `:7861` | VERIFIED |
+| ACE Music V1 Flash (Music) | `~/.local/bin/acemusic` · `/mnt/ai_data/environments/acemusic` (324 MB base) · `/mnt/ai_data/apps/acemusic-cpp` (Vulkan) · `http://127.0.0.1:23765` · Out: `/media/vigneswaran-m/Shared1/Music_Bank` | VERIFIED |
 | Ollama (Local LLM) | `http://127.0.0.1:11434` · `/mnt/ai_data/models/ollama` | VERIFIED |
 | Open WebUI | Docker `http://localhost:8080` (`192.168.1.14:8080`) | VERIFIED |
 | n8n + Python Assistant | Docker `http://127.0.0.1:5678` · `/mnt/ai_data/agents/ubuntu-assistant` (`http://172.17.0.1:8000/assistant`) | VERIFIED |
@@ -37,11 +38,12 @@
 | Image | Everyday / Mid | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (`Shared1/AI_Models/SDNext/Diffusers/`) |
 | Image | Quality | `OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit` (`Shared1/AI_Models/SDNext/Diffusers/`) |
 | 3D | Mesh / Matte / Detail | Pixal3D C++ (`Shared1/AI_Models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`Shared1/AI_Models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
-| Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak (`Shared1/AI_Models/Indic-Speak`) |
+| Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak *(removed 2026-12-24)* |
 | LLM (Local) | Everyday+Vision / Complex | `gemma4:26b-a4b-it-qat` (15 GB, 60.38 tok/s, 97% GPU / 3% CPU) · `qwen4:35b-a3b-q4_K_M` (36 GB, 34.96 tok/s, 4.42/5) |
+| Music | Instrumental / Full Song | ACE Music V1 Flash (`--backend cpp --lm-backend cpp`, `Vulkan0` `RADV GFX1200`, `Shared1/AI_Models/ACE-Music-V1-Flash`) |
 | LLM (Cloud) | Zero-VRAM Infra | OpenCode Free (`DeepSeek V4.1 Flash Free`, `Hy4 flash Free`) · OpenRouter (`$10` loaded, `$7` key cap, `1,000 :free/day`) |
 
-- **Retired / Dropped (Do Not Re-Suggest):** ComfyUI (removed), Chatterbox (venv + 3.0 GB NTFS removed), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
+- **Retired / Dropped (Do Not Re-Suggest):** Chatterbox (venv + 3.0 GB NTFS removed), Indic-Speak (6.7G NTFS + scratch + API label removed 2026-12-24), TRELLIS2_HF (12K stub removed 2026-12-24), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
 
 ## 3. Work in Progress (Active Branches)
 | Branch Sheet | Scope | Status | Immediate Next Step |
@@ -55,7 +57,7 @@
 - **2026-12-11 | Image Lineup & Cleanup:** Z-Image Turbo & Qwen Image 2.1 Turbo cached on `Shared1/AI_Models/SDNext/Diffusers/`; 88 orphaned WAN blobs (55.04 GB) + Chatterbox NTFS (3.0 GB) cleared.
 - **2026-12-13 | Documentation Flow:** Option B index + branches, Desktop shortcut, and global `opencode` + `agy` resume-first auto-audit verified at `/home/vigneswaran-m/agent-workspace/studio-docs`.
 
-- **Master Studio Switcher:** `/home/vigneswaran-m/.local/bin/studio` (`image|voice|3d|llm|free|status|new`, non-root, `Shared1` pre-flight verified 2026-12-13)
+- **Master Studio Switcher:** `/home/vigneswaran-m/.local/bin/studio` (`image|voice|3d|music|llm|free|status|new`, non-root, `Shared1` pre-flight verified 2026-12-13, `music` added 2026-12-23)
 
 - **Voice Cloning (Qwen3-TTS — COMPLETED 2026-12-13):** `Qwen/Qwen3-TTS-12Hz-1.7B-Base` at `/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`; reference clip `/mnt/ai_data/models/qwen3-tts/voice_refs/vignes_ref.wav` (10s, 24 kHz mono, -3 dB norm, peak 0.564); verified on RX 9060 XT (12.1s load, 10.16s clip in 33.85s); removed unused `custom_voice` from `Shared1`.
 
@@ -70,5 +72,17 @@
 - **2026-12-16 | Production Freeze & Full E2E Verification (`stable-baseline-dec1626`):** Retired local Video/GIF (moved online); fixed `/projects/latest` (HTTP 500) & `/favicon.ico` (HTTP 404); switched project folders to `<slug>_<monDDYY>` (e.g. `verify-3d_dec1626`); added Qwen3-TTS `x_vector_only` auto-fallback, `I2L_BLENDER` + `--skip-paint` for Blender 5.3.0 Linux/ROCm finishing, and restored Qwen Image 2.1 Turbo (`0` broken symlinks). Verified Local Chat, Voice+Image, 3D GLB, and offline Whisper Tamil Dub pre-flight.
 - **2026-12-16 | Recommended & Optional Polish Applied:** Added cached `RealESRGAN_x4plus.pth` front-image pre-upscale before `Pixal3D`, 5-minute `SD.Next` warm-hold timer (auto-cancels on `studio free`), `vignes_ref.txt` sidecar loader for `Qwen3-TTS`, `f3d` native `.glb` viewer, and Blender 5.3.0 `BLENDER_EEVEE` + mipmap cache settings.
 - **2026-12-17 | Efficiency & Cleanup Pass:** Added sysfs path caching + `0.35s` coalescing lock to `get_live_metrics()` and direct sysfs `get_vram_used_mb_fast()` (`0.44 ms`, no `amd-smi` subprocess); cached `/diagnostics/ssd-thermals` (`1.5s`), hoisted `/jobs/active-live` imports/regex, removed duplicate `run_local_llm()` & shadowed `get_storage_status()`, fixed stale Video guide table in `web/index.html`, and paused hidden/off-tab polling & canvas redraws in `web/app.js`.
-- **2026-12-24 | `AI_Models` Unification (Pass 2):** Unified `Shared1/AI-Models` (`SDNext`, `ACE-Music-V1-Flash`) into `Shared1/AI_Models` and updated references across `portal/tools/{api.py,studio_tools.py}` and `studio-docs/STUDIO_STATE.md`. Note: 2026-12-22 Ollama-idle code changes (`chat_store.py`, `planner.py`, and idle-LLM hunks in `api.py`, `studio_tools.py`, `web/index.html`, `web/app.js`, plus `~/.local/bin/studio`) and full `studio-docs` mirror sync remain pending.
-- **2026-12-25 | Pass 2B Music Stack Consolidation:** ComfyUI v0.50.0 (ROCm 10.2.0 `gfx1200`) + Flow B (Flash+YuE2 BF16) primary for solo creator (per 2026-09-16 waiver in `yue2__MODEL_LICENSE`), Flow A (Flash BF16 + `VAEDecodeAudioTiled` 64/16) commercial backup, and ACE-Step 1.5 XL Base for editing/LoRA. Choice A deleted 5 redundant files (~17.72 GiB / 19,024,292,627 B); Matchering 2.0.6 CPU venv + `master.py` installed at `/mnt/ai_data/environments/matchering/` (595M); workflows saved in `comfyui/app/user/default/workflows/` and `acemusic separate` verified available.
+- **2026-12-23 | ACE Music V1 Flash Integration:** Installed `acemusic 0.3.4` (`~/.local/bin/acemusic`), prebuilt Vulkan C++ workers (`/mnt/ai_data/apps/acemusic-cpp`), and lightweight base Python venv (`/mnt/ai_data/environments/acemusic`, 324 MB, zero ROCm/PyTorch bloat) with all weights + GGUFs on `Shared1/AI_Models/ACE-Music-V1-Flash` and outputs in `Shared1/Music_Bank`. Verified 30s 48 kHz `.flac` on `Vulkan0 (RADV GFX1200)` in `24.69s` (`10.98 GiB` VRAM, `0.81 GiB` GTT), integrated `studio music`/`studio free` (`:23765`), Portal Apps dock, 4th Create Studio tab (`Music & Riffs`), and `jobs.sqlite`/`worker.py` `music` queue workflow (Home & Jobs `Preview`, `Folder`, `Quick Create`, and `Open Output Folder`).
+- **2026-12-24 | Pass 1–2 Cleanup & `AI_Models` Unification:**
+  - **Pass 1:** `ollama.service` confirmed disabled/inactive (backup + empty `/mnt/ai_data/models/ollama` retained); removed `Indic-Speak` (6.7G), `TRELLIS2_HF` (12K), and scratch artifacts (~3.9M); removed dead `Indic-Speak` label from live `api.py` and synced `acemusic` wiring into `noirshot-studio-portal` (commit `2ee5637`, unpushed); skipped `source.post.bin` (219M, hardlinked `nlink=3`).
+  - **Pass 2:** Unified `Shared1/AI-Models` into `Shared1/AI_Models` (`SDNext` + `ACE-Music-V1-Flash`) and updated all config/code/doc references (`sdnext`, `acemusic`, `ubuntu-assistant`, `~/.local/bin/studio`, `noirshot-studio-portal`, `studio-docs`).
+  - **Pending sync:** 2026-12-22 Ollama-idle code changes (`chat_store.py`, `planner.py`, and idle-LLM hunks in `api.py`, `studio_tools.py`, `web/index.html`, `web/app.js`, plus `~/.local/bin/studio`) remain live in `ubuntu-assistant` only and are queued for a separate clean commit in `noirshot-studio-portal`.
+  - **Queued next:** Pass 3 (ROCm/venv single-arch `gfx1200` migration check); Tamil voice cloning deferred.
+- **2026-12-25 | Pass 2B Music Stack Consolidation (ComfyUI + Matchering + Choice A):**
+  - **ComfyUI v0.50.0 (ROCm 10.2.0 `gfx1200`):** Flow B (`Flash+YuE2` BF16) primary for solo creator (per 2026-09-16 waiver in `yue2__MODEL_LICENSE`); Flow A (`Flash` BF16 + `VAEDecodeAudioTiled` 64/16) commercial backup; ACE-Step 1.5 XL Base installed for editing/LoRA.
+  - **Choice A Cleanup:** Deleted 5 redundant files (`19,024,292,627` bytes / ~17.72 GiB: `ace_music_v1_flash_int8_convrot.safetensors`, `yue2_3b_int8_convrot.safetensors`, `ACE-Music-V1-Flash/{dit,decoder}/weights.safetensors`, `gguf/lm-Q4_K_M.gguf`); `Shared1` now 94G used / 384G avail.
+  - **Matchering 2.0.6 & Workflows:** Isolated CPU-only venv + CLI at `/mnt/ai_data/environments/matchering/` (`venv/` 595M, `master.py` verified via 4.99s smoke test -> 16/24-bit WAV); `~/.local/bin/acemusic separate` verified available; saved `flowB_primary_flash_yue2_bf16.json` and `flowA_commercial_flash_bf16.json` in `/mnt/ai_data/environments/comfyui/app/user/default/workflows/`.
+- **2026-12-25 | Pass 3B+3C Portal & CLI Wiring (ComfyUI + Matchering 2.0 + Stem Separation):**
+  - **CLI & Fixes (`~/.local/bin/studio`):** Added `comfyui` (`:8188`, ROCm, `--reserve-vram 3 --use-pytorch-cross-attention --disable-auto-launch`), `comfyui-stop`, and ComfyUI stop in `free_gpu()`; switched `control` & `comfyui` to `setsid ... </dev/null >>log 2>&1 &` and added `|| true` to `unload_ollama()` for disabled Ollama.
+  - **Backend & Portal UI:** Wired `/comfyui/{status,launch,stop,free-vram,workflows}`, `/music/{master,separate}` (strict `ALLOWED_MEDIA_ROOTS`, `jobs.sqlite` queue, zero `shell=True`), extended `/music/library` + `/music/file` (`Music_Bank`, `comfyui/`, `mastered/`, `stems/`), updated `music_models` in `/models`, and added ComfyUI card, workflow quick-cards, Matchering 2.0 form, Stem Separation form, shared `<datalist>`, and source tags in `#gen-pane-music` (legacy ACE Music `:23765` preserved).
+  - **Mirror Sync:** Committed Dec 22 Ollama-idle baseline to `noirshot-studio-portal` (`709e198`, 0 stale refs), followed by Pass 3B+3C sync.

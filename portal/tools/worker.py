@@ -15,7 +15,11 @@ from tools.studio_tools import (
     srt_to_noirshot_ass,
     studio_free,
 )
-from tools.studio_tools import run_assetfurnace_3d
+from tools.studio_tools import (
+    run_assetfurnace_3d,
+    run_matchering,
+    run_stem_separation,
+)
 
 _STOP_EVENT = threading.Event()
 _WORKER_THREAD: threading.Thread | None = None
@@ -397,9 +401,56 @@ def _exec_music(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _exec_music_master(job: dict[str, Any]) -> dict[str, Any]:
+    job_id = job["id"]
+    payload = job["payload"]
+    done = _completed_stages(job)
+
+    def _stage_master():
+        res = run_matchering(
+            target_path=str(payload.get("target_path") or ""),
+            reference_path=str(payload.get("reference_path") or ""),
+            out_name=str(payload.get("out_name") or job.get("project_slug") or "mastered"),
+        )
+        note_str = f"16-bit ({res.get('size_mb_16bit')} MB) & 24-bit ({res.get('size_mb_24bit')} MB)"
+        return res.get("output_24bit"), note_str, res
+
+    res_master = _run_stage(job_id, "matchering_master", done, _stage_master)
+    return {
+        "master": res_master,
+        "output_file": res_master.get("output_24bit"),
+        "audio_url": res_master.get("audio_url_24bit"),
+        "project_dir": res_master.get("out_dir") or "/mnt/ai_data/outputs/music/mastered",
+    }
+
+
+def _exec_music_stems(job: dict[str, Any]) -> dict[str, Any]:
+    job_id = job["id"]
+    payload = job["payload"]
+    done = _completed_stages(job)
+
+    def _stage_stems():
+        res = run_stem_separation(
+            song_path=str(payload.get("song_path") or ""),
+            fmt=str(payload.get("format") or "flac"),
+        )
+        note_str = f"{len(res.get('stems') or [])} stems ({res.get('format', 'flac').upper()})"
+        return res.get("out_dir"), note_str, res
+
+    res_stems = _run_stage(job_id, "stem_separation", done, _stage_stems)
+    studio_free()
+    return {
+        "stems": res_stems,
+        "output_file": res_stems.get("out_dir"),
+        "project_dir": res_stems.get("out_dir") or "/mnt/ai_data/outputs/music/stems",
+    }
+
+
 WORKFLOW_HANDLERS = {
     "image_or_prompt_to_3d": _exec_image_or_prompt_to_3d,
     "music": _exec_music,
+    "music_master": _exec_music_master,
+    "music_stems": _exec_music_stems,
     "script_to_assets": _exec_script_to_assets,
     "tamil_video_to_dub": _exec_tamil_video_to_dub,
 }

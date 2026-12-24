@@ -680,10 +680,117 @@ if ($("btn-launch-3d")) {
   };
 }
 
-// --- Workflow M: ACE Music V1 Flash Integration ---
+// --- Workflow M: ComfyUI (:8188), Matchering 2.0, Stem Separation & Legacy ACE Music (:23765) ---
+async function refreshComfyStatus() {
+  const badge = $("cf-status-badge");
+  const caps = $("cf-caps");
+  const openBtn = $("btn-open-comfy");
+  try {
+    const s = await api("/comfyui/status");
+    const online = !!s.online;
+    if (badge) {
+      badge.textContent = online ? `ONLINE :${s.port || 8188}` : "STANDBY";
+      badge.style.borderColor = online ? "var(--green)" : "rgba(127,147,171,0.28)";
+      badge.style.color = online ? "var(--green)" : "#9db6d1";
+    }
+    if (openBtn) openBtn.disabled = !online;
+    if (caps) {
+      const parts = [
+        s.version ? `ComfyUI v${s.version}` : "ComfyUI (:8188)",
+        s.device ? s.device : "ROCm gfx1200",
+      ];
+      if (online && s.vram_free_mb != null && s.vram_total_mb != null) {
+        parts.push(`VRAM free: ${(s.vram_free_mb / 1024).toFixed(2)} / ${(s.vram_total_mb / 1024).toFixed(2)} GiB`);
+      } else if (s.gpu_vram_used_mb != null) {
+        parts.push(`GPU VRAM used: ${s.gpu_vram_used_mb} MB`);
+      }
+      caps.textContent = parts.join(" · ");
+    }
+  } catch (e) {
+    if (badge) badge.textContent = "ERROR";
+    if (caps) caps.textContent = `ComfyUI status unavailable: ${e.message}`;
+    if (openBtn) openBtn.disabled = true;
+  }
+}
+
+async function refreshComfyWorkflows() {
+  const el = $("cf-workflows");
+  if (!el) return;
+  try {
+    const data = await api("/comfyui/workflows");
+    const wfs = data.workflows || [];
+    const builtins = data.builtin_models || [];
+    const roleLabel = (role) => {
+      if (role === "primary") return "PRIMARY";
+      if (role === "commercial_backup") return "COMMERCIAL BACKUP";
+      if (role === "editing_lora") return "EDITING / LORA";
+      return String(role || "WORKFLOW").toUpperCase();
+    };
+    const roleColor = (role) => {
+      if (role === "primary") return "var(--green)";
+      if (role === "commercial_backup") return "var(--cyan)";
+      return "var(--amber)";
+    };
+    const cards = [
+      ...wfs.map((w) =>
+        `<div class="chip" style="padding:10px;display:flex;flex-direction:column;gap:4px;white-space:normal">` +
+          `<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap">` +
+            `<strong style="color:var(--text)">${esc(w.label || w.filename)}</strong>` +
+            `<span style="font-size:0.65rem;color:${roleColor(w.role)}">${esc(roleLabel(w.role))}</span>` +
+          `</div>` +
+          `<span class="muted" style="font-size:0.68rem">${esc(w.note || "")}</span>` +
+          `<code style="font-size:0.65rem;opacity:0.8">${esc(w.filename)}</code>` +
+        `</div>`
+      ),
+      ...builtins.map((b) =>
+        `<div class="chip" style="padding:10px;display:flex;flex-direction:column;gap:4px;white-space:normal">` +
+          `<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap">` +
+            `<strong style="color:var(--text)">${esc(b.name)}</strong>` +
+            `<span style="font-size:0.65rem;color:${roleColor(b.role)}">${esc(roleLabel(b.role))}</span>` +
+          `</div>` +
+          `<span class="muted" style="font-size:0.68rem">${esc(b.note || "")}</span>` +
+          `<span class="muted" style="font-size:0.65rem">Built-in ComfyUI template</span>` +
+        `</div>`
+      ),
+    ];
+    el.innerHTML = cards.length ? cards.join("") : `<div class="muted">No saved workflows found.</div>`;
+  } catch (e) {
+    el.innerHTML = `<div class="muted">Workflows unavailable: ${esc(e.message)}</div>`;
+  }
+}
+
+async function pollMusicJob(job, msgEl, runningLabel) {
+  if (typeof loadJobs === "function") loadJobs();
+  let cur = job;
+  while (cur.status === "queued" || cur.status === "running") {
+    await new Promise((res) => setTimeout(res, 1500));
+    cur = await api(`/jobs/${encodeURIComponent(job.id)}`);
+    if (cur.status === "running" && msgEl) {
+      msgEl.textContent = `Running ${job.id} (${runningLabel})...`;
+    }
+  }
+  if (cur.status !== "completed") {
+    throw new Error(cur.error || `Job ended with status: ${cur.status}`);
+  }
+  return cur;
+}
+
+function renderMusicSourceTag(src) {
+  const s = String(src || "music_bank").toLowerCase();
+  const labels = {
+    comfyui: { text: "COMFYUI", color: "var(--cyan)" },
+    mastered: { text: "MASTERED", color: "var(--green)" },
+    stems: { text: "STEMS", color: "var(--amber)" },
+    music_bank: { text: "MUSIC_BANK", color: "#9db6d1" },
+  };
+  const info = labels[s] || { text: s.toUpperCase(), color: "#9db6d1" };
+  return `<span class="chip" style="padding:2px 6px;font-size:0.62rem;color:${info.color}">${esc(info.text)}</span>`;
+}
+
 async function refreshMusicStatus() {
   const el = $("wm-caps");
   const libEl = $("wm-library");
+  const dlEl = $("music-library-paths");
   if (el) {
     try {
       const s = await api("/music/status");
@@ -696,23 +803,185 @@ async function refreshMusicStatus() {
       el.textContent = "Music status unavailable";
     }
   }
-  if (libEl) {
+  if (libEl || dlEl) {
     try {
-      const lib = await api("/music/library?limit=12");
+      const lib = await api("/music/library?limit=30");
       const items = lib.items || [];
-      if (!items.length) {
-        libEl.textContent = "No tracks in Shared1/Music_Bank yet.";
-      } else {
-        libEl.innerHTML = items
-          .map((it) => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0"><a class="btn btn-xs" download href="${esc(it.audio_url)}">${esc(it.name)} (${it.size_mb} MB)</a><audio controls preload="none" src="${esc(it.audio_url)}" style="height:28px;max-width:340px"></audio></div>`)
+      if (dlEl) {
+        dlEl.innerHTML = items
+          .filter((it) => it.path)
+          .map((it) => `<option value="${esc(it.path)}">${esc(`[${it.source || "music"}] ${it.name}`)}</option>`)
           .join("");
       }
+      if (libEl) {
+        if (!items.length) {
+          libEl.textContent = "No tracks in Music Bank / ComfyUI output yet.";
+        } else {
+          libEl.innerHTML = items
+            .map((it) => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:6px 0">${renderMusicSourceTag(it.source)}<a class="btn btn-xs" download href="${esc(it.audio_url)}">${esc(it.name)} (${it.size_mb} MB)</a><audio controls preload="none" src="${esc(it.audio_url)}" style="height:28px;max-width:340px"></audio></div>`)
+            .join("");
+        }
+      }
     } catch (e) {
-      libEl.textContent = `Music library unavailable: ${e.message}`;
+      if (libEl) libEl.textContent = `Music library unavailable: ${e.message}`;
     }
   }
 }
+refreshComfyStatus();
+refreshComfyWorkflows();
 refreshMusicStatus();
+
+if ($("btn-refresh-comfy")) {
+  $("btn-refresh-comfy").onclick = () => {
+    refreshComfyStatus();
+    refreshComfyWorkflows();
+  };
+}
+if ($("btn-open-comfy")) {
+  $("btn-open-comfy").onclick = () => {
+    window.open(`http://${location.hostname}:8188`, "_blank", "noopener");
+  };
+}
+if ($("btn-launch-comfy")) {
+  $("btn-launch-comfy").onclick = async () => {
+    const btn = $("btn-launch-comfy");
+    btn.disabled = true;
+    $("cf-msg").textContent = "Freeing VRAM and launching ComfyUI (:8188)...";
+    try {
+      const s = await api("/comfyui/launch", { method: "POST" });
+      $("cf-msg").textContent = s.online ? `ComfyUI online at ${s.url}` : "ComfyUI launch requested; check status.";
+    } catch (e) {
+      $("cf-msg").textContent = `ERR: ${e.message}`;
+    } finally {
+      btn.disabled = false;
+      await refreshComfyStatus();
+      await refreshComfyWorkflows();
+    }
+  };
+}
+if ($("btn-free-comfy")) {
+  $("btn-free-comfy").onclick = async () => {
+    const btn = $("btn-free-comfy");
+    btn.disabled = true;
+    $("cf-msg").textContent = "Releasing ComfyUI VRAM...";
+    try {
+      const res = await api("/comfyui/free-vram", { method: "POST" });
+      $("cf-msg").textContent = res.ok ? "ComfyUI models unloaded and VRAM freed." : (res.reason || "ComfyUI is offline.");
+    } catch (e) {
+      $("cf-msg").textContent = `ERR: ${e.message}`;
+    } finally {
+      btn.disabled = false;
+      await refreshComfyStatus();
+      if (typeof pollLive === "function") pollLive(true);
+    }
+  };
+}
+if ($("btn-stop-comfy")) {
+  $("btn-stop-comfy").onclick = async () => {
+    const btn = $("btn-stop-comfy");
+    btn.disabled = true;
+    $("cf-msg").textContent = "Stopping ComfyUI (:8188)...";
+    try {
+      const s = await api("/comfyui/stop", { method: "POST" });
+      $("cf-msg").textContent = s.online ? "ComfyUI still responding; check logs." : "ComfyUI stopped.";
+    } catch (e) {
+      $("cf-msg").textContent = `ERR: ${e.message}`;
+    } finally {
+      btn.disabled = false;
+      await refreshComfyStatus();
+      if (typeof pollLive === "function") pollLive(true);
+    }
+  };
+}
+
+if ($("btn-submit-master")) {
+  $("btn-submit-master").onclick = async () => {
+    const targetPath = ($("mg-target").value || "").trim();
+    const referencePath = ($("mg-reference").value || "").trim();
+    const outName = ($("mg-out-name").value || "").trim() || "noirshot-master";
+    if (!targetPath || !referencePath) {
+      $("mg-msg").textContent = "ERR: Both Target and Reference paths are required.";
+      return;
+    }
+    const btn = $("btn-submit-master");
+    btn.disabled = true;
+    btn.textContent = "Mastering…";
+    $("mg-msg").textContent = "Queuing Matchering 2.0 job (CPU-only)...";
+    $("mg-player").innerHTML = "";
+    try {
+      const job = await api("/music/master", {
+        method: "POST",
+        body: JSON.stringify({ target_path: targetPath, reference_path: referencePath, out_name: outName }),
+      });
+      const cur = await pollMusicJob(job, $("mg-msg"), "Matchering 2.0 CPU");
+      const m = cur.result?.master || {};
+      const elapsed = cur.elapsed_s ?? m.elapsed_s ?? "?";
+      $("mg-msg").textContent = `MASTERED (${elapsed}s): 16-bit (${m.size_mb_16bit ?? "?"} MB) & 24-bit (${m.size_mb_24bit ?? "?"} MB)`;
+      $("mg-player").innerHTML =
+        `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
+          (m.audio_url_24bit ? `<audio controls src="${esc(m.audio_url_24bit)}" style="height:28px"></audio>` : "") +
+          (m.audio_url_16bit ? `<a class="btn ok btn-xs" download href="${esc(m.audio_url_16bit)}">Download 16-bit</a>` : "") +
+          (m.audio_url_24bit ? `<a class="btn ok btn-xs" download href="${esc(m.audio_url_24bit)}">Download 24-bit</a>` : "") +
+          `<button class="btn btn-xs" id="btn-open-master-folder" type="button">Open Folder</button>` +
+        `</div>`;
+      if ($("btn-open-master-folder")) {
+        $("btn-open-master-folder").onclick = () => window.openProjectFolder(m.out_dir || cur.project_dir || "/mnt/ai_data/outputs/music/mastered");
+      }
+      await refreshMusicStatus();
+      if (typeof loadJobs === "function") loadJobs();
+    } catch (e) {
+      $("mg-msg").textContent = `ERR: ${e.message}`;
+      if (typeof loadJobs === "function") loadJobs();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Master Track";
+    }
+  };
+}
+
+if ($("btn-submit-separate")) {
+  $("btn-submit-separate").onclick = async () => {
+    const songPath = ($("sep-song").value || "").trim();
+    const fmt = ($("sep-format").value || "flac").trim();
+    if (!songPath) {
+      $("sep-msg").textContent = "ERR: Song path is required.";
+      return;
+    }
+    const btn = $("btn-submit-separate");
+    btn.disabled = true;
+    btn.textContent = "Separating…";
+    $("sep-msg").textContent = `Queuing stem separation (${fmt.toUpperCase()})...`;
+    $("sep-out").innerHTML = "";
+    try {
+      const job = await api("/music/separate", {
+        method: "POST",
+        body: JSON.stringify({ song_path: songPath, format: fmt }),
+      });
+      const cur = await pollMusicJob(job, $("sep-msg"), `Stem separation ${fmt.toUpperCase()}`);
+      const st = cur.result?.stems || {};
+      const stems = st.stems || [];
+      const elapsed = cur.elapsed_s ?? st.elapsed_s ?? "?";
+      $("sep-msg").textContent = `SEPARATED (${elapsed}s): ${stems.length} stem(s) → ${st.out_dir || cur.project_dir}`;
+      $("sep-out").innerHTML =
+        `<div style="display:flex;flex-direction:column;gap:6px">` +
+          stems.map((x) => `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><a class="btn ok btn-xs" download href="${esc(x.audio_url)}">${esc(x.name)} (${x.size_mb} MB)</a><audio controls preload="none" src="${esc(x.audio_url)}" style="height:28px;max-width:320px"></audio></div>`).join("") +
+          `<div><button class="btn btn-xs" id="btn-open-stems-folder" type="button">Open Folder</button></div>` +
+        `</div>`;
+      if ($("btn-open-stems-folder")) {
+        $("btn-open-stems-folder").onclick = () => window.openProjectFolder(st.out_dir || cur.project_dir || "/mnt/ai_data/outputs/music/stems");
+      }
+      await refreshMusicStatus();
+      if (typeof loadJobs === "function") loadJobs();
+      if (typeof pollLive === "function") pollLive(true);
+    } catch (e) {
+      $("sep-msg").textContent = `ERR: ${e.message}`;
+      if (typeof loadJobs === "function") loadJobs();
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Separate Stems";
+    }
+  };
+}
 
 if ($("btn-refresh-music")) $("btn-refresh-music").onclick = refreshMusicStatus;
 
@@ -855,6 +1124,8 @@ function friendlyWorkflow(wf) {
     text_or_image_to_video: "Video Generator",
     image_or_prompt_to_3d: "3D Models",
     music: "Music & Riffs",
+    music_master: "Music Master (Matchering)",
+    music_stems: "Stem Separation",
   };
   return map[wf] || wf || "Job";
 }
@@ -871,7 +1142,11 @@ function friendlyWorkflow(wf) {
     panes.forEach((p) => p.classList.toggle("active", p.id === `gen-pane-${key}`));
     try { localStorage.setItem("noirshot_create_subtab", key); } catch (_) {}
     if (key === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
-    if (key === "music" && typeof refreshMusicStatus === "function") refreshMusicStatus();
+    if (key === "music") {
+      if (typeof refreshComfyStatus === "function") refreshComfyStatus();
+      if (typeof refreshComfyWorkflows === "function") refreshComfyWorkflows();
+      if (typeof refreshMusicStatus === "function") refreshMusicStatus();
+    }
   }
 
   tabs.forEach((btn) => {

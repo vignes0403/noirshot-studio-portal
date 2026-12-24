@@ -397,9 +397,79 @@
           </div>
 
           <div class="gen-pane" id="gen-pane-music">
+            <datalist id="music-library-paths"></datalist>
+
+            <div class="card" style="margin-bottom:12px">
+              <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+                <div class="row-inline" style="gap:8px;align-items:center">
+                  <div class="card-title" style="margin:0">ComfyUI Music Studio (:8188 · Primary)</div>
+                  <span class="chip" id="cf-status-badge">STANDBY</span>
+                </div>
+                <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                  <button class="btn" id="btn-refresh-comfy" type="button">Refresh</button>
+                  <button class="btn primary" id="btn-launch-comfy" type="button">Launch</button>
+                  <button class="btn" id="btn-free-comfy" type="button">Free VRAM</button>
+                  <button class="btn" id="btn-stop-comfy" type="button">Stop</button>
+                  <button class="btn ok" id="btn-open-comfy" type="button" disabled>Open UI</button>
+                </div>
+              </div>
+              <div class="muted" id="cf-caps" style="margin-bottom:8px">Checking ComfyUI (:8188)...</div>
+              <div class="status-msg" id="cf-msg"></div>
+              <div id="cf-workflows" class="grid-3" style="margin-top:8px;gap:8px"></div>
+            </div>
+
+            <div class="card" style="margin-bottom:12px">
+              <div class="card-title" style="margin:0 0 8px">Audio Post-Processing (Matchering 2.0 &amp; Stem Separation)</div>
+              <div class="gen-hint">Pick a track from the shared library dropdown or paste an allowlisted path (<code>Shared1/</code>, <code>outputs/</code>, <code>comfyui/app/output/</code>, <code>/tmp/</code>).</div>
+              <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;margin-top:6px">
+                <div class="muted" style="margin-bottom:6px"><strong>Matchering 2.0 Mastering (CPU-only · 16-bit &amp; 24-bit WAV)</strong></div>
+                <div class="grid-3">
+                  <div>
+                    <label class="lbl">Target Audio Path</label>
+                    <input class="inp" id="mg-target" list="music-library-paths" placeholder="Select or paste target FLAC/WAV..." />
+                  </div>
+                  <div>
+                    <label class="lbl">Reference Audio Path</label>
+                    <input class="inp" id="mg-reference" list="music-library-paths" placeholder="Select or paste reference FLAC/WAV..." />
+                  </div>
+                  <div>
+                    <label class="lbl">Output Name</label>
+                    <input class="inp" id="mg-out-name" value="noirshot-master" />
+                  </div>
+                </div>
+                <div class="row-inline" style="margin-top:8px;justify-content:flex-end">
+                  <button class="btn primary" id="btn-submit-master" type="button">Master Track</button>
+                </div>
+                <div class="status-msg" id="mg-msg"></div>
+                <div id="mg-player" style="margin-top:6px"></div>
+              </div>
+
+              <div style="border-top:1px solid rgba(255,255,255,0.08);padding-top:10px;margin-top:10px">
+                <div class="muted" style="margin-bottom:6px"><strong>Stem Separation (ACE Music CLI)</strong></div>
+                <div class="grid-3">
+                  <div style="grid-column:span 2">
+                    <label class="lbl">Song Path</label>
+                    <input class="inp" id="sep-song" list="music-library-paths" placeholder="Select or paste track to split into stems..." />
+                  </div>
+                  <div>
+                    <label class="lbl">Format</label>
+                    <select class="inp" id="sep-format">
+                      <option value="flac" selected>FLAC (Lossless)</option>
+                      <option value="wav">WAV (PCM)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="row-inline" style="margin-top:8px;justify-content:flex-end">
+                  <button class="btn primary" id="btn-submit-separate" type="button">Separate Stems</button>
+                </div>
+                <div class="status-msg" id="sep-msg"></div>
+                <div id="sep-out" style="margin-top:6px"></div>
+              </div>
+            </div>
+
             <div class="card">
               <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
-                <div class="card-title" style="margin:0">Music Creator (48 kHz .FLAC)</div>
+                <div class="card-title" style="margin:0">Legacy ACE Music V1 Flash (:23765 · 48 kHz .FLAC)</div>
                 <div class="row-inline" style="gap:8px">
                   <span class="muted" id="wm-caps">Checking Music stack...</span>
                   <button class="btn" id="btn-refresh-music" type="button">Refresh</button>
