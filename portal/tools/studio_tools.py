@@ -38,6 +38,12 @@ MATCHERING_PY = "/mnt/ai_data/environments/matchering/venv/bin/python"
 MATCHERING_SCRIPT = "/mnt/ai_data/environments/matchering/master.py"
 MUSIC_MASTERED_DIR = Path("/mnt/ai_data/outputs/music/mastered")
 MUSIC_STEMS_DIR = Path("/mnt/ai_data/outputs/music/stems")
+MUSIC_REFERENCES_DIR = Path("/mnt/ai_data/outputs/music/references")
+COMFYUI_MANIFEST_FILE = COMFYUI_WORKFLOWS_DIR / "workflows_manifest.json"
+COMFYUI_IDLE_TIMEOUT_S = 900.0
+_comfy_last_active = time.monotonic()
+_comfy_watchdog_stop = threading.Event()
+_comfy_watchdog_thread: threading.Thread | None = None
 
 PROJECTS_ROOT = Path("/mnt/ai_data/outputs/projects")
 ALLOWED_MEDIA_ROOTS = (
@@ -716,7 +722,50 @@ _MUSIC_LIB_ROOTS: tuple[tuple[str, str, Path], ...] = (
     ("comfyui", "comfyui/", COMFYUI_AUDIO_OUT_DIR),
     ("mastered", "mastered/", MUSIC_MASTERED_DIR),
     ("stems", "stems/", MUSIC_STEMS_DIR),
+    ("references", "references/", MUSIC_REFERENCES_DIR),
 )
+
+
+def list_music_references(limit: int = 50) -> list[dict[str, Any]]:
+    """List audio reference tracks in /mnt/ai_data/outputs/music/references/."""
+    MUSIC_REFERENCES_DIR.mkdir(parents=True, exist_ok=True)
+    exts = {".flac", ".wav", ".mp3"}
+    files = sorted(
+        (p for p in MUSIC_REFERENCES_DIR.iterdir() if p.is_file() and p.suffix.lower() in exts),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    items: list[dict[str, Any]] = []
+    for p in files[: max(1, min(limit, 100))]:
+        st = p.stat()
+        rel = f"references/{p.name}"
+        items.append(
+            {
+                "name": p.name,
+                "source": "references",
+                "rel_path": rel,
+                "path": str(p),
+                "format": p.suffix.lstrip(".").lower(),
+                "audio_url": f"/music/file?path={quote(rel)}",
+                "size_mb": round(st.st_size / (1024 * 1024), 2),
+                "modified": int(st.st_mtime),
+            }
+        )
+    return items
+
+
+def _music_audio_url_for_path(p: Path) -> str | None:
+    """Return a /music/file URL if `p` resides inside one of the music library roots."""
+    rp = p.resolve()
+    for _source, prefix, root in _MUSIC_LIB_ROOTS:
+        if not root.exists():
+            continue
+        try:
+            rel = rp.relative_to(root.resolve()).as_posix()
+            return f"/music/file?path={quote(prefix + rel)}"
+        except ValueError:
+            continue
+    return None
 
 
 def list_music_library(limit: int = 20) -> list[dict[str, Any]]:
@@ -824,37 +873,142 @@ def get_comfyui_status() -> dict[str, Any]:
 
 
 def list_comfyui_workflows() -> dict[str, Any]:
-    """List saved ComfyUI workflow JSONs plus built-in ACE-Step 1.5 XL Base note."""
-    items: list[dict[str, Any]] = []
+    """Load and order ComfyUI workflows from workflows_manifest.json, appending unlisted JSONs."""
+    workflows: list[dict[str, Any]] = []
+    builtin_models: list[dict[str, Any]] = []
+    seen_files: set[str] = set()
+    manifest_entries: list[dict[str, Any]] = []
+
+    if COMFYUI_MANIFEST_FILE.is_file():
+        try:
+            data = json.loads(COMFYUI_MANIFEST_FILE.read_text(encoding="utf-8"))
+            raw_entries = data.get("entries") or []
+            if isinstance(raw_entries, list):
+                manifest_entries = sorted(
+                    (e for e in raw_entries if isinstance(e, dict)),
+                    key=lambda e: int(e.get("order", 999)),
+                )
+        except Exception:
+            manifest_entries = []
+
+    for entry in manifest_entries:
+        if entry.get("builtin"):
+            builtin_models.append(
+                {
+                    "order": int(entry.get("order", 999)),
+                    "name": entry.get("name") or entry.get("label") or entry.get("filename") or "Built-in Model",
+                    "label": entry.get("label") or entry.get("name") or "Built-in Model",
+                    "role": entry.get("role", "editing_lora"),
+                    "badge": entry.get("badge") or str(entry.get("role", "builtin")).upper(),
+                    "note": entry.get("note", "Built-in ComfyUI template"),
+                    "builtin": True,
+                }
+            )
+            continue
+        fname = str(entry.get("filename") or "").strip()
+        if not fname:
+            continue
+        fpath = COMFYUI_WORKFLOWS_DIR / fname
+        if fpath.is_file():
+            seen_files.add(fname)
+            workflows.append(
+                {
+                    "order": int(entry.get("order", 999)),
+                    "filename": fname,
+                    "path": str(fpath),
+                    "label": entry.get("label") or _COMFYUI_WORKFLOW_META.get(fname, {}).get("label", fpath.stem.replace("_", " ").title()),
+                    "role": entry.get("role") or _COMFYUI_WORKFLOW_META.get(fname, {}).get("role", "custom"),
+                    "badge": entry.get("badge") or str(entry.get("role", "custom")).upper(),
+                    "note": entry.get("note") or _COMFYUI_WORKFLOW_META.get(fname, {}).get("note", "Saved ComfyUI workflow"),
+                    "builtin": False,
+                    "size_bytes": fpath.stat().st_size,
+                }
+            )
+
     if COMFYUI_WORKFLOWS_DIR.is_dir():
         for p in sorted(COMFYUI_WORKFLOWS_DIR.glob("*.json")):
+            if p.name == COMFYUI_MANIFEST_FILE.name or p.name in seen_files:
+                continue
             meta = _COMFYUI_WORKFLOW_META.get(p.name, {})
-            items.append(
+            workflows.append(
                 {
+                    "order": 999,
                     "filename": p.name,
                     "path": str(p),
                     "label": meta.get("label", p.stem.replace("_", " ").title()),
                     "role": meta.get("role", "custom"),
+                    "badge": str(meta.get("role", "custom")).upper(),
                     "note": meta.get("note", "Saved ComfyUI workflow"),
+                    "builtin": False,
                     "size_bytes": p.stat().st_size,
                 }
             )
+
+    ordered = sorted(workflows + builtin_models, key=lambda item: int(item.get("order", 999)))
     return {
         "workflows_dir": str(COMFYUI_WORKFLOWS_DIR),
-        "workflows": items,
-        "builtin_models": [
-            {
-                "name": "ACE-Step 1.5 XL Base",
-                "role": "editing_lora",
-                "note": "Installed for audio editing and LoRA workflows via built-in ComfyUI templates",
-            }
-        ],
+        "manifest_path": str(COMFYUI_MANIFEST_FILE),
+        "entries": ordered,
+        "workflows": workflows,
+        "builtin_models": builtin_models,
     }
+
+
+def _touch_comfy_active() -> None:
+    global _comfy_last_active
+    _comfy_last_active = time.monotonic()
+
+
+def _comfy_idle_watchdog_loop() -> None:
+    while not _comfy_watchdog_stop.wait(60.0):
+        try:
+            status = get_comfyui_status()
+            if not status.get("online"):
+                continue
+            active = False
+            try:
+                with httpx.Client(timeout=2.0) as client:
+                    r = client.get(f"{COMFYUI_URL}/queue")
+                    if r.status_code == 200:
+                        q = r.json()
+                        if (q.get("queue_running") or []) or (q.get("queue_pending") or []):
+                            active = True
+            except Exception:
+                pass
+            if active:
+                _touch_comfy_active()
+            else:
+                idle_s = time.monotonic() - _comfy_last_active
+                if idle_s >= COMFYUI_IDLE_TIMEOUT_S:
+                    print(f"[comfyui-watchdog] Idle for {int(idle_s)}s (>= {int(COMFYUI_IDLE_TIMEOUT_S)}s); stopping ComfyUI (:8188).", flush=True)
+                    stop_comfyui()
+                    _touch_comfy_active()
+        except Exception as exc:
+            print(f"[comfyui-watchdog] error: {exc}", flush=True)
+
+
+def start_comfyui_idle_watchdog() -> None:
+    global _comfy_watchdog_thread
+    if _comfy_watchdog_thread and _comfy_watchdog_thread.is_alive():
+        return
+    _comfy_watchdog_stop.clear()
+    _touch_comfy_active()
+    _comfy_watchdog_thread = threading.Thread(
+        target=_comfy_idle_watchdog_loop,
+        name="comfyui-idle-watchdog",
+        daemon=True,
+    )
+    _comfy_watchdog_thread.start()
+
+
+def stop_comfyui_idle_watchdog() -> None:
+    _comfy_watchdog_stop.set()
 
 
 def launch_comfyui() -> dict[str, Any]:
     """Free GPU workloads and launch ComfyUI on :8188 via studio CLI."""
     _run_allowlisted([STUDIO_BIN, "comfyui"], timeout=120)
+    _touch_comfy_active()
     return get_comfyui_status()
 
 
@@ -882,12 +1036,55 @@ def free_comfyui_vram() -> dict[str, Any]:
     return {"ok": True, "status": get_comfyui_status()}
 
 
+def _measure_lufs_and_peak(audio_path: Path) -> dict[str, float | None]:
+    """Measure integrated LUFS (I) and true peak (dBTP) via ffmpeg ebur128."""
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-nostats",
+            "-i",
+            str(audio_path),
+            "-filter_complex",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    txt = proc.stderr or ""
+    lufs: float | None = None
+    peak: float | None = None
+    m_i = re.findall(r"I:\s*(-?\d+(?:\.\d+)?)\s*LUFS", txt)
+    if m_i:
+        lufs = float(m_i[-1])
+    m_p = re.findall(r"Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS", txt)
+    if m_p:
+        peak = float(m_p[-1])
+    return {"lufs": lufs, "true_peak_dbtp": peak}
+
+
+def _infer_flow_license_hint(target: Path) -> str:
+    low = str(target).lower()
+    if "flowb" in low or "yue2" in low:
+        return "Flow B (Flash+YuE2 BF16) — solo creator primary (per 2026-09-16 waiver in yue2__MODEL_LICENSE)"
+    if "flowa" in low:
+        return "Flow A (Flash BF16) — commercial-safe backup"
+    return "General / check source track license"
+
+
 def run_matchering(
     target_path: str,
     reference_path: str,
     out_name: str = "mastered",
+    highpass: bool = False,
+    tame_treble: bool = False,
 ) -> dict[str, Any]:
-    """Run CPU-only Matchering 2.0.6 mastering and write 16-bit & 24-bit WAV outputs."""
+    """Run CPU-only Matchering 2.0.6 with optional Pre-EQ, LUFS/dBTP measurement, and .meta.json sidecar."""
     target = validate_media_input(target_path)
     reference = validate_media_input(reference_path)
     if not Path(MATCHERING_PY).is_file() or not Path(MATCHERING_SCRIPT).is_file():
@@ -898,16 +1095,88 @@ def run_matchering(
     prefix = MUSIC_MASTERED_DIR / f"{safe}_{ts}"
     out_16 = Path(f"{prefix}_16bit.wav")
     out_24 = Path(f"{prefix}_24bit.wav")
+    sidecar = Path(f"{prefix}.meta.json")
     t0 = time.monotonic()
-    _run_allowlisted([MATCHERING_PY, MATCHERING_SCRIPT, str(target), str(reference), str(prefix)], timeout=600)
-    if not out_16.is_file() or not out_24.is_file():
-        raise RuntimeError("Matchering completed without creating both 16-bit and 24-bit WAV files")
+
+    tmp_eq_path: Path | None = None
+    mg_target = target
+    filters: list[str] = []
+    if highpass:
+        filters.append("highpass=f=30")
+    if tame_treble:
+        filters.append("treble=g=-2.5:f=4500")
+
+    try:
+        before_stats = _measure_lufs_and_peak(target)
+        if filters:
+            fd, tmp_name = tempfile.mkstemp(prefix="mg_preeq_", suffix=".wav", dir="/tmp")
+            os.close(fd)
+            tmp_eq_path = Path(tmp_name)
+            _run_allowlisted(
+                [
+                    "ffmpeg",
+                    "-y",
+                    "-hide_banner",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    str(target),
+                    "-af",
+                    ",".join(filters),
+                    "-c:a",
+                    "pcm_s24le",
+                    str(tmp_eq_path),
+                ],
+                timeout=300,
+            )
+            mg_target = tmp_eq_path
+
+        _run_allowlisted([MATCHERING_PY, MATCHERING_SCRIPT, str(mg_target), str(reference), str(prefix)], timeout=600)
+        if not out_16.is_file() or not out_24.is_file():
+            raise RuntimeError("Matchering completed without creating both 16-bit and 24-bit WAV files")
+
+        after_stats = _measure_lufs_and_peak(out_16)
+    finally:
+        if tmp_eq_path is not None and tmp_eq_path.exists():
+            try:
+                tmp_eq_path.unlink()
+            except OSError:
+                pass
+
+    lufs_delta: float | None = None
+    if before_stats["lufs"] is not None and after_stats["lufs"] is not None:
+        lufs_delta = round(after_stats["lufs"] - before_stats["lufs"], 2)
+
+    elapsed = round(time.monotonic() - t0, 2)
     rel_16 = f"mastered/{out_16.name}"
     rel_24 = f"mastered/{out_24.name}"
+    license_hint = _infer_flow_license_hint(target)
+    meta_doc = {
+        "timestamp": dt.datetime.now().isoformat(timespec="seconds"),
+        "target": str(target),
+        "reference": str(reference),
+        "eq_flags": {"highpass_30hz": bool(highpass), "tame_treble_minus_2_5db_4500hz": bool(tame_treble)},
+        "before": before_stats,
+        "after": after_stats,
+        "lufs_delta": lufs_delta,
+        "license_hint": license_hint,
+        "output_16bit": str(out_16),
+        "output_24bit": str(out_24),
+        "elapsed_s": elapsed,
+    }
+    sidecar.write_text(json.dumps(meta_doc, indent=2) + "\n", encoding="utf-8")
+
     return {
         "status": "completed",
         "target": str(target),
+        "target_audio_url": _music_audio_url_for_path(target),
         "reference": str(reference),
+        "eq_flags": meta_doc["eq_flags"],
+        "before": before_stats,
+        "after": after_stats,
+        "lufs_delta": lufs_delta,
+        "license_hint": license_hint,
+        "sidecar": str(sidecar),
         "output_16bit": str(out_16),
         "output_24bit": str(out_24),
         "audio_url_16bit": f"/music/file?path={quote(rel_16)}",
@@ -917,7 +1186,7 @@ def run_matchering(
         "out_dir": str(MUSIC_MASTERED_DIR),
         "size_mb_16bit": round(out_16.stat().st_size / (1024 * 1024), 2),
         "size_mb_24bit": round(out_24.stat().st_size / (1024 * 1024), 2),
-        "elapsed_s": round(time.monotonic() - t0, 2),
+        "elapsed_s": elapsed,
     }
 
 
@@ -962,6 +1231,10 @@ def run_stem_separation(song_path: str, fmt: str = "flac") -> dict[str, Any]:
         raise ValueError("Format must be flac or wav")
     if not Path(ACEMUSIC_BIN).is_file():
         raise RuntimeError("acemusic CLI not found")
+    # acemusic separate requires :23765 running (otherwise CLI auto-bootstraps Python 3.14 + ROCm vLLM on /).
+    # Stop ComfyUI (:8188) first to guarantee single-GPU VRAM exclusivity.
+    if get_comfyui_status().get("online"):
+        stop_comfyui()
     if not get_music_status()["online"]:
         launch_music_ui()
     MUSIC_STEMS_DIR.mkdir(parents=True, exist_ok=True)

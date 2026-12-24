@@ -144,7 +144,7 @@ case "${1:-status}" in
     check_shared1
     free_gpu
     echo "Starting ComfyUI (:8188, ROCm)..."
-    setsid bash -c 'cd "$1" && exec "$2" main.py --listen 127.0.0.1 --port 8188 --reserve-vram 3 --use-pytorch-cross-attention --disable-auto-launch' _ "$COMFYUI_DIR" "$COMFYUI_PY" </dev/null >>"$LOG_DIR/comfyui.log" 2>&1 &
+    setsid bash -c 'cd "$1" && exec "$2" main.py --listen 127.0.0.1 --port 8188 --reserve-vram 2 --use-pytorch-cross-attention --disable-auto-launch' _ "$COMFYUI_DIR" "$COMFYUI_PY" </dev/null >>"$LOG_DIR/comfyui.log" 2>&1 &
     wait_port 8188 "ComfyUI" "http://127.0.0.1:8188/" "$LOG_DIR/comfyui.log"
     ;;
   comfyui-stop)
@@ -183,6 +183,28 @@ case "${1:-status}" in
     stop_pattern "Studio Control API" "[u]vicorn.*tools\.api:app"
     stop_pattern "Producer Board" "[s]tudio_board\.py"
     ;;
+  sync)
+    PORTAL_REPO="/home/vigneswaran-m/github-repos/noirshot-studio-portal"
+    DOCS_REPO="/home/vigneswaran-m/agent-workspace/studio-docs"
+    if [[ ! -d "$PORTAL_REPO/.git" ]]; then
+      echo "ERROR: Mirror repo not found at $PORTAL_REPO" >&2
+      exit 1
+    fi
+    cp -a "$ASSISTANT_DIR/tools/api.py" \
+          "$ASSISTANT_DIR/tools/chat_store.py" \
+          "$ASSISTANT_DIR/tools/planner.py" \
+          "$ASSISTANT_DIR/tools/studio_tools.py" \
+          "$ASSISTANT_DIR/tools/worker.py" \
+          "$ASSISTANT_DIR/tools/jobs_db.py" \
+          "$PORTAL_REPO/portal/tools/"
+    cp -a "$ASSISTANT_DIR/web/index.html" \
+          "$ASSISTANT_DIR/web/app.js" \
+          "$PORTAL_REPO/portal/web/"
+    cp -a "$HOME/.local/bin/studio" "$PORTAL_REPO/bin/studio"
+    cp -a "$DOCS_REPO/STUDIO_STATE.md" "$DOCS_REPO/RESUME.md" "$PORTAL_REPO/studio-docs/"
+    echo "Synced allowlisted live files -> $PORTAL_REPO"
+    git -C "$PORTAL_REPO" status -sb
+    ;;
   status)
     echo "=== NOIRSHOT STUDIO STATUS ==="
     if mountpoint -q "$SHARED_MOUNT"; then
@@ -213,6 +235,7 @@ Usage: studio <command>
   studio llm [gemma|qwen]  Free GPU for Ollama (:11434) / Open WebUI (:8080)
   studio control           Start 0-VRAM Control API (:8000 + /mcp) & Producer Board (:7862)
   studio control-stop      Stop Control API & Producer Board
+  studio sync              Sync allowlisted live files into noirshot-studio-portal mirror
   studio new <slug>        Create /mnt/ai_data/outputs/projects/YYYY-MM-DD_<slug>
 USAGE
     exit 1

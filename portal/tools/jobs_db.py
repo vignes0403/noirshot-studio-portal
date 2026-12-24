@@ -120,13 +120,20 @@ def set_job_approval(job_id: str, approved: bool, actor: str = "user") -> dict[s
     return get_job(job_id)
 
 
-def claim_next_queued_job() -> dict[str, Any] | None:
+def claim_next_queued_job(exclude_workflows: tuple[str, ...] = ()) -> dict[str, Any] | None:
     init_db()
     ts = _now()
     with _connect() as conn:
-        row = conn.execute(
-            "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
-        ).fetchone()
+        if exclude_workflows:
+            placeholders = ",".join("?" for _ in exclude_workflows)
+            row = conn.execute(
+                f"SELECT id FROM jobs WHERE status = 'queued' AND workflow NOT IN ({placeholders}) ORDER BY created_at ASC LIMIT 1",
+                tuple(exclude_workflows),
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM jobs WHERE status = 'queued' ORDER BY created_at ASC LIMIT 1"
+            ).fetchone()
         if not row:
             return None
         job_id = row["id"]

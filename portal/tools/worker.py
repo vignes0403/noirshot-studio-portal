@@ -411,8 +411,13 @@ def _exec_music_master(job: dict[str, Any]) -> dict[str, Any]:
             target_path=str(payload.get("target_path") or ""),
             reference_path=str(payload.get("reference_path") or ""),
             out_name=str(payload.get("out_name") or job.get("project_slug") or "mastered"),
+            highpass=bool(payload.get("highpass", False)),
+            tame_treble=bool(payload.get("tame_treble", False)),
         )
+        after_lufs = (res.get("after") or {}).get("lufs")
         note_str = f"16-bit ({res.get('size_mb_16bit')} MB) & 24-bit ({res.get('size_mb_24bit')} MB)"
+        if after_lufs is not None:
+            note_str += f" · {after_lufs} LUFS"
         return res.get("output_24bit"), note_str, res
 
     res_master = _run_stage(job_id, "matchering_master", done, _stage_master)
@@ -446,6 +451,36 @@ def _exec_music_stems(job: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+CPU_WORKFLOWS: tuple[str, ...] = ("music_master",)
+
+
+def start_cpu_job_thread(job: dict[str, Any]) -> dict[str, Any]:
+    """Run a CPU-only workflow (e.g. music_master) immediately on a daemon thread, bypassing the GPU queue."""
+    job_id = job["id"]
+    workflow = job["workflow"]
+    handler = WORKFLOW_HANDLERS.get(workflow)
+    if handler is None:
+        raise ValueError(f"Unsupported CPU workflow: {workflow}")
+    from tools.jobs_db import _connect, _now
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE jobs SET status='running', started_at=?, finished_at=NULL, updated_at=? WHERE id=?",
+            (_now(), _now(), job_id),
+        )
+
+    def _runner():
+        t0 = time.monotonic()
+        try:
+            result = handler(job)
+            finish_job(job_id, "completed", result=result, elapsed_s=round(time.monotonic() - t0, 2))
+        except Exception as exc:
+            finish_job(job_id, "failed", error=str(exc), elapsed_s=round(time.monotonic() - t0, 2))
+
+    threading.Thread(target=_runner, name=f"cpu-job-{job_id}", daemon=True).start()
+    from tools.jobs_db import get_job
+    return get_job(job_id) or job
+
+
 WORKFLOW_HANDLERS = {
     "image_or_prompt_to_3d": _exec_image_or_prompt_to_3d,
     "music": _exec_music,
@@ -465,7 +500,7 @@ def _worker_loop() -> None:
         if paused:
             _STOP_EVENT.wait(1.0)
             continue
-        job = claim_next_queued_job()
+        job = claim_next_queued_job(exclude_workflows=CPU_WORKFLOWS)
         if not job:
             _STOP_EVENT.wait(1.5)
             continue

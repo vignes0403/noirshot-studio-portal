@@ -42,14 +42,17 @@ from tools.studio_tools import (
     list_assetfurnace_library,
     list_comfyui_workflows,
     list_music_library,
+    list_music_references,
     resolve_assetfurnace_file,
     resolve_music_file,
+    start_comfyui_idle_watchdog,
     stop_comfyui,
+    stop_comfyui_idle_watchdog,
 )
 from tools.catalog import get_live_catalog
 from tools.chat_store import compress_thread_to_memory, create_project, create_thread, get_thread_messages, list_projects, list_threads, send_chat_turn, update_project_memory
 from tools.usage_stats import get_all_usage_stats
-from tools.worker import get_worker_control_state, start_worker, stop_worker
+from tools.worker import get_worker_control_state, start_cpu_job_thread, start_worker, stop_worker
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _LOG_NOISE_TOKENS = (
@@ -185,6 +188,7 @@ mcp_app = mcp.http_app(path="/")
 async def lifespan(app: FastAPI):
     init_db()
     start_worker()
+    start_comfyui_idle_watchdog()
     mcp_lifespan = getattr(mcp_app, "lifespan", None)
     try:
         if mcp_lifespan is not None:
@@ -193,6 +197,7 @@ async def lifespan(app: FastAPI):
         else:
             yield
     finally:
+        stop_comfyui_idle_watchdog()
         stop_worker()
 
 
@@ -216,6 +221,8 @@ class MusicMasterRequest(BaseModel):
     target_path: str
     reference_path: str
     out_name: str = "mastered"
+    highpass: bool = False
+    tame_treble: bool = False
 
 
 class MusicSeparateRequest(BaseModel):
@@ -325,6 +332,11 @@ def api_comfyui_workflows():
     return list_comfyui_workflows()
 
 
+@app.get("/music/references")
+def api_music_references(limit: int = 50):
+    return {"items": list_music_references(limit=limit)}
+
+
 @app.post("/music/master")
 def api_music_master(req: MusicMasterRequest):
     try:
@@ -334,13 +346,20 @@ def api_music_master(req: MusicMasterRequest):
         raise HTTPException(status_code=400, detail=str(exc))
     slug = sanitize_slug(req.out_name or f"{target.stem}_master")
     MUSIC_MASTERED_DIR.mkdir(parents=True, exist_ok=True)
-    return create_job(
+    job = create_job(
         workflow="music_master",
         project_slug=slug,
         project_dir=str(MUSIC_MASTERED_DIR),
-        payload={"target_path": str(target), "reference_path": str(reference), "out_name": slug},
+        payload={
+            "target_path": str(target),
+            "reference_path": str(reference),
+            "out_name": slug,
+            "highpass": bool(req.highpass),
+            "tame_treble": bool(req.tame_treble),
+        },
         require_approval=False,
     )
+    return start_cpu_job_thread(job)
 
 
 @app.post("/music/separate")
@@ -472,13 +491,14 @@ def api_create_job(req: CreateJobRequest):
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
         MUSIC_MASTERED_DIR.mkdir(parents=True, exist_ok=True)
-        return create_job(
+        job = create_job(
             workflow=req.workflow,
             project_slug=slug,
             project_dir=str(MUSIC_MASTERED_DIR),
             payload=payload,
             require_approval=False,
         )
+        return start_cpu_job_thread(job)
     elif req.workflow == "music_stems":
         if not payload.get("song_path"):
             raise HTTPException(status_code=400, detail="Provide payload.song_path")

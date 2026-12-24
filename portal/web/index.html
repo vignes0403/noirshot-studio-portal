@@ -183,7 +183,7 @@
           <div class="profile-bar" id="studio-profile-bar" role="group" aria-label="Studio Performance Profile">
             <div class="profile-bar-label">
               <strong>STUDIO MODE</strong>
-              <span class="muted" id="profile-summary">Balanced — Best overall speed, quality, and disk efficiency</span>
+              <span class="muted" id="profile-summary">Balanced — Best overall speed, quality, and disk efficiency · 48 kHz BF16 Flow B</span>
             </div>
             <div class="profile-pills">
               <button class="prof-btn prof-speed" data-profile="speed" type="button">
@@ -398,6 +398,7 @@
 
           <div class="gen-pane" id="gen-pane-music">
             <datalist id="music-library-paths"></datalist>
+            <datalist id="music-reference-paths"></datalist>
 
             <div class="card" style="margin-bottom:12px">
               <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
@@ -430,14 +431,19 @@
                   </div>
                   <div>
                     <label class="lbl">Reference Audio Path</label>
-                    <input class="inp" id="mg-reference" list="music-library-paths" placeholder="Select or paste reference FLAC/WAV..." />
+                    <input class="inp" id="mg-reference" list="music-reference-paths" placeholder="Select reference or paste allowlisted path..." />
+                    <div class="muted" id="mg-ref-hint" style="font-size:0.65rem;margin-top:3px"></div>
                   </div>
                   <div>
                     <label class="lbl">Output Name</label>
                     <input class="inp" id="mg-out-name" value="noirshot-master" />
                   </div>
                 </div>
-                <div class="row-inline" style="margin-top:8px;justify-content:flex-end">
+                <div class="row-inline" style="margin-top:8px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <div class="row-inline" style="gap:14px;flex-wrap:wrap">
+                    <label class="chk"><input type="checkbox" id="mg-highpass" /> 30 Hz Rumble Cut</label>
+                    <label class="chk"><input type="checkbox" id="mg-tame-treble" /> Tame Flow A Treble (-2.5 dB)</label>
+                  </div>
                   <button class="btn primary" id="btn-submit-master" type="button">Master Track</button>
                 </div>
                 <div class="status-msg" id="mg-msg"></div>

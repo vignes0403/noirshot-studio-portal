@@ -718,44 +718,78 @@ async function refreshComfyWorkflows() {
   if (!el) return;
   try {
     const data = await api("/comfyui/workflows");
-    const wfs = data.workflows || [];
-    const builtins = data.builtin_models || [];
-    const roleLabel = (role) => {
-      if (role === "primary") return "PRIMARY";
-      if (role === "commercial_backup") return "COMMERCIAL BACKUP";
-      if (role === "editing_lora") return "EDITING / LORA";
-      return String(role || "WORKFLOW").toUpperCase();
-    };
+    const entries = data.entries || [...(data.workflows || []), ...(data.builtin_models || [])];
+    const roleLabel = (item) => item.badge || String(item.role || "WORKFLOW").toUpperCase();
     const roleColor = (role) => {
       if (role === "primary") return "var(--green)";
       if (role === "commercial_backup") return "var(--cyan)";
       return "var(--amber)";
     };
-    const cards = [
-      ...wfs.map((w) =>
-        `<div class="chip" style="padding:10px;display:flex;flex-direction:column;gap:4px;white-space:normal">` +
+    const cards = entries.map((w) => {
+      const copyVal = w.filename || w.name || w.label || "";
+      const subText = w.builtin ? "Built-in ComfyUI template" : (w.filename || "");
+      return (
+        `<div class="chip" style="padding:10px;display:flex;flex-direction:column;gap:6px;white-space:normal">` +
           `<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap">` +
-            `<strong style="color:var(--text)">${esc(w.label || w.filename)}</strong>` +
-            `<span style="font-size:0.65rem;color:${roleColor(w.role)}">${esc(roleLabel(w.role))}</span>` +
+            `<strong style="color:var(--text)">${esc(w.label || w.name || w.filename)}</strong>` +
+            `<span style="font-size:0.63rem;color:${roleColor(w.role)}">${esc(roleLabel(w))}</span>` +
           `</div>` +
           `<span class="muted" style="font-size:0.68rem">${esc(w.note || "")}</span>` +
-          `<code style="font-size:0.65rem;opacity:0.8">${esc(w.filename)}</code>` +
-        `</div>`
-      ),
-      ...builtins.map((b) =>
-        `<div class="chip" style="padding:10px;display:flex;flex-direction:column;gap:4px;white-space:normal">` +
-          `<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;flex-wrap:wrap">` +
-            `<strong style="color:var(--text)">${esc(b.name)}</strong>` +
-            `<span style="font-size:0.65rem;color:${roleColor(b.role)}">${esc(roleLabel(b.role))}</span>` +
+          `<code style="font-size:0.65rem;opacity:0.8">${esc(subText)}</code>` +
+          `<div class="row-inline" style="gap:6px;margin-top:2px;flex-wrap:wrap">` +
+            `<button class="btn btn-xs cf-copy-wf" data-copy="${esc(copyVal)}" type="button">Copy</button>` +
+            `<button class="btn ok btn-xs cf-launch-open" type="button">Launch &amp; Open</button>` +
           `</div>` +
-          `<span class="muted" style="font-size:0.68rem">${esc(b.note || "")}</span>` +
-          `<span class="muted" style="font-size:0.65rem">Built-in ComfyUI template</span>` +
         `</div>`
-      ),
-    ];
+      );
+    });
     el.innerHTML = cards.length ? cards.join("") : `<div class="muted">No saved workflows found.</div>`;
+    el.querySelectorAll(".cf-copy-wf").forEach((b) => {
+      b.onclick = () => copyText(b.dataset.copy || "", $("cf-msg"), `Copied: ${b.dataset.copy}`);
+    });
+    el.querySelectorAll(".cf-launch-open").forEach((b) => {
+      b.onclick = async () => {
+        b.disabled = true;
+        try {
+          const st = await api("/comfyui/status");
+          if (!st.online) {
+            $("cf-msg").textContent = "Launching ComfyUI (:8188)...";
+            await api("/comfyui/launch", { method: "POST" });
+          }
+          await refreshComfyStatus();
+          window.open(`http://${location.hostname}:8188`, "_blank", "noopener");
+          $("cf-msg").textContent = "ComfyUI opened in a new tab.";
+        } catch (e) {
+          $("cf-msg").textContent = `ERR: ${e.message}`;
+        } finally {
+          b.disabled = false;
+        }
+      };
+    });
   } catch (e) {
     el.innerHTML = `<div class="muted">Workflows unavailable: ${esc(e.message)}</div>`;
+  }
+}
+
+async function refreshMusicReferences() {
+  const refDl = $("music-reference-paths");
+  const hint = $("mg-ref-hint");
+  if (!refDl && !hint) return;
+  try {
+    const data = await api("/music/references?limit=50");
+    const items = data.items || [];
+    if (refDl) {
+      refDl.innerHTML = items
+        .map((it) => `<option value="${esc(it.path)}">${esc(`[ref] ${it.name}`)}</option>`)
+        .join("");
+    }
+    if (hint) {
+      hint.textContent = items.length
+        ? `${items.length} reference track(s) in /mnt/ai_data/outputs/music/references/ (manual paths also accepted).`
+        : "No files in /mnt/ai_data/outputs/music/references/ yet — paste any allowlisted path or drop WAV/FLAC refs there.";
+    }
+  } catch (e) {
+    if (hint) hint.textContent = `References unavailable: ${e.message}`;
   }
 }
 
@@ -829,7 +863,31 @@ async function refreshMusicStatus() {
 }
 refreshComfyStatus();
 refreshComfyWorkflows();
+refreshMusicReferences();
 refreshMusicStatus();
+
+let _mgOutNameCustom = false;
+if ($("mg-out-name")) {
+  $("mg-out-name").addEventListener("input", () => {
+    _mgOutNameCustom = true;
+  });
+}
+if ($("mg-target")) {
+  const syncTargetHelpers = () => {
+    const val = ($("mg-target").value || "").trim();
+    if (!val) return;
+    if ($("mg-tame-treble")) {
+      $("mg-tame-treble").checked = /flowa/i.test(val);
+    }
+    if ($("mg-out-name") && !_mgOutNameCustom) {
+      const base = val.split(/[\\/]/).pop() || "";
+      const stem = base.replace(/\.[^.]+$/, "");
+      if (stem) $("mg-out-name").value = `${stem}-master`;
+    }
+  };
+  $("mg-target").addEventListener("change", syncTargetHelpers);
+  $("mg-target").addEventListener("blur", syncTargetHelpers);
+}
 
 if ($("btn-refresh-comfy")) {
   $("btn-refresh-comfy").onclick = () => {
@@ -899,6 +957,8 @@ if ($("btn-submit-master")) {
     const targetPath = ($("mg-target").value || "").trim();
     const referencePath = ($("mg-reference").value || "").trim();
     const outName = ($("mg-out-name").value || "").trim() || "noirshot-master";
+    const highpass = !!($("mg-highpass") && $("mg-highpass").checked);
+    const tameTreble = !!($("mg-tame-treble") && $("mg-tame-treble").checked);
     if (!targetPath || !referencePath) {
       $("mg-msg").textContent = "ERR: Both Target and Reference paths are required.";
       return;
@@ -906,26 +966,99 @@ if ($("btn-submit-master")) {
     const btn = $("btn-submit-master");
     btn.disabled = true;
     btn.textContent = "Mastering…";
-    $("mg-msg").textContent = "Queuing Matchering 2.0 job (CPU-only)...";
+    $("mg-msg").textContent = "Running Matchering 2.0 job immediately (CPU thread)...";
     $("mg-player").innerHTML = "";
     try {
       const job = await api("/music/master", {
         method: "POST",
-        body: JSON.stringify({ target_path: targetPath, reference_path: referencePath, out_name: outName }),
+        body: JSON.stringify({
+          target_path: targetPath,
+          reference_path: referencePath,
+          out_name: outName,
+          highpass,
+          tame_treble: tameTreble,
+        }),
       });
       const cur = await pollMusicJob(job, $("mg-msg"), "Matchering 2.0 CPU");
       const m = cur.result?.master || {};
       const elapsed = cur.elapsed_s ?? m.elapsed_s ?? "?";
-      $("mg-msg").textContent = `MASTERED (${elapsed}s): 16-bit (${m.size_mb_16bit ?? "?"} MB) & 24-bit (${m.size_mb_24bit ?? "?"} MB)`;
+      const b = m.before || {};
+      const a = m.after || {};
+      const lufsSummary =
+        b.lufs != null && a.lufs != null
+          ? ` · LUFS ${b.lufs} → ${a.lufs} (${m.lufs_delta >= 0 ? "+" : ""}${m.lufs_delta}) · dBTP ${b.true_peak_dbtp ?? "?"} → ${a.true_peak_dbtp ?? "?"}`
+          : "";
+      $("mg-msg").textContent = `MASTERED (${elapsed}s): 16-bit (${m.size_mb_16bit ?? "?"} MB) & 24-bit (${m.size_mb_24bit ?? "?"} MB)${lufsSummary}`;
+      const abHtml = m.target_audio_url && m.audio_url_24bit
+        ? `<div class="row-inline" style="gap:8px;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border:1px solid rgba(255,255,255,0.08);border-radius:4px">` +
+            `<button class="btn btn-xs" id="btn-ab-toggle" type="button">A/B: Playing MASTER</button>` +
+            `<label class="chk" style="font-size:0.72rem"><input type="checkbox" id="chk-ab-match-vol" checked /> Match Volume</label>` +
+            `<audio id="ab-audio-target" preload="metadata" src="${esc(m.target_audio_url)}" style="display:none"></audio>` +
+            `<audio id="ab-audio-master" preload="metadata" src="${esc(m.audio_url_24bit)}" style="display:none"></audio>` +
+            `<button class="btn ok btn-xs" id="btn-ab-play" type="button">Play / Pause A/B</button>` +
+            `<span class="muted" id="ab-vol-note" style="font-size:0.68rem"></span>` +
+          `</div>`
+        : "";
       $("mg-player").innerHTML =
         `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">` +
           (m.audio_url_24bit ? `<audio controls src="${esc(m.audio_url_24bit)}" style="height:28px"></audio>` : "") +
           (m.audio_url_16bit ? `<a class="btn ok btn-xs" download href="${esc(m.audio_url_16bit)}">Download 16-bit</a>` : "") +
           (m.audio_url_24bit ? `<a class="btn ok btn-xs" download href="${esc(m.audio_url_24bit)}">Download 24-bit</a>` : "") +
           `<button class="btn btn-xs" id="btn-open-master-folder" type="button">Open Folder</button>` +
-        `</div>`;
+        `</div>` +
+        (m.license_hint ? `<div class="muted" style="font-size:0.68rem;margin-top:4px">${esc(m.license_hint)}</div>` : "") +
+        abHtml;
       if ($("btn-open-master-folder")) {
         $("btn-open-master-folder").onclick = () => window.openProjectFolder(m.out_dir || cur.project_dir || "/mnt/ai_data/outputs/music/mastered");
+      }
+      if ($("btn-ab-toggle") && $("btn-ab-play")) {
+        const tAud = $("ab-audio-target");
+        const mAud = $("ab-audio-master");
+        const volChk = $("chk-ab-match-vol");
+        const volNote = $("ab-vol-note");
+        let active = "master";
+        const delta = (b.lufs != null && a.lufs != null) ? (a.lufs - b.lufs) : 0;
+        const applyVol = () => {
+          const match = volChk ? volChk.checked : true;
+          const atten = Math.min(1.0, Math.max(0.05, Math.pow(10, -Math.abs(delta) / 20)));
+          if (!match || !delta) {
+            tAud.volume = 1.0;
+            mAud.volume = 1.0;
+            if (volNote) volNote.textContent = match ? "No LUFS delta" : "Unmatched gain";
+          } else if (delta > 0) {
+            // Master is louder -> attenuate master
+            mAud.volume = atten;
+            tAud.volume = 1.0;
+            if (volNote) volNote.textContent = `Master attenuated to ${Math.round(atten * 100)}%`;
+          } else {
+            // Target is louder -> attenuate target
+            tAud.volume = atten;
+            mAud.volume = 1.0;
+            if (volNote) volNote.textContent = `Target attenuated to ${Math.round(atten * 100)}%`;
+          }
+          tAud.muted = active !== "target";
+          mAud.muted = active !== "master";
+        };
+        applyVol();
+        if (volChk) volChk.onchange = applyVol;
+        $("btn-ab-play").onclick = () => {
+          if (tAud.paused && mAud.paused) {
+            const pos = Math.max(tAud.currentTime, mAud.currentTime);
+            tAud.currentTime = pos;
+            mAud.currentTime = pos;
+            applyVol();
+            tAud.play().catch(() => {});
+            mAud.play().catch(() => {});
+          } else {
+            tAud.pause();
+            mAud.pause();
+          }
+        };
+        $("btn-ab-toggle").onclick = () => {
+          active = active === "master" ? "target" : "master";
+          $("btn-ab-toggle").textContent = `A/B: Playing ${active.toUpperCase()}`;
+          applyVol();
+        };
       }
       await refreshMusicStatus();
       if (typeof loadJobs === "function") loadJobs();
@@ -1145,6 +1278,7 @@ function friendlyWorkflow(wf) {
     if (key === "music") {
       if (typeof refreshComfyStatus === "function") refreshComfyStatus();
       if (typeof refreshComfyWorkflows === "function") refreshComfyWorkflows();
+      if (typeof refreshMusicReferences === "function") refreshMusicReferences();
       if (typeof refreshMusicStatus === "function") refreshMusicStatus();
     }
   }
@@ -1723,7 +1857,7 @@ function friendlyWorkflow(wf) {
 (() => {
   const PROFILES = {
     speed: {
-      summary: "Speed — Lowest processing time & smallest files (1024px Z-Image · 480p 3s WAN 5B CRF 23 · 5k 3D · Subtitles-only dub)",
+      summary: "Speed — Lowest processing time & smallest files (1024px Z-Image · 480p 3s WAN 5B CRF 23 · 5k 3D · Subtitles-only dub · 48 kHz BF16 Flow B)",
       imgModel: "Z-Image Turbo (Fast)", imgSize: "1024x1024", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
       dubVoice: false,
       vidModel: "WAN 2.2 5B T2V", vidAspect: "832x480", vidFrames: "73", vidSteps: 18, vidCfg: 5.0, vidCrf: "crf=23",
@@ -1731,7 +1865,7 @@ function friendlyWorkflow(wf) {
       chatModel: "",
     },
     balanced: {
-      summary: "Balanced — Overall efficiency for daily production (1024px Z-Image · 720p 3s WAN 5B CRF 19 · 20k 3D · Full Dub)",
+      summary: "Balanced — Overall efficiency for daily production (1024px Z-Image · 720p 3s WAN 5B CRF 19 · 20k 3D · Full Dub · 48 kHz BF16 Flow B)",
       imgModel: "Z-Image Turbo (Fast)", imgSize: "auto", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
       dubVoice: true,
       vidModel: "WAN 2.2 5B T2V", vidAspect: "1280x704", vidFrames: "73", vidSteps: 25, vidCfg: 5.0, vidCrf: "crf=19",
@@ -1739,7 +1873,7 @@ function friendlyWorkflow(wf) {
       chatModel: "",
     },
     performance: {
-      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Local Chat Idle)",
+      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Local Chat Idle · 48 kHz BF16 Flow B)",
       imgModel: "Qwen Image 2.1 Turbo (Quality)", imgSize: "auto", imgW: 1536, imgH: 1536, imgSteps: 8, imgCfg: 1.0,
       dubVoice: true,
       vidModel: "WAN 2.2 A14B SDNQ T2V", vidAspect: "1280x704", vidFrames: "121", vidSteps: 30, vidCfg: 3.5, vidCrf: "crf=16",
