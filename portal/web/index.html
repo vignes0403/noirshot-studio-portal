@@ -649,15 +649,15 @@
             <div class="card chat-main">
               <div class="row-inline" style="justify-content:space-between;margin-bottom:8px">
                 <div class="row-inline">
-                  <select id="ai-model">
-                    <option value="gemma4:26b-a4b-it-qat">gemma4:26b-a4b-it-qat (Fast Daily)</option>
-                    <option value="qwen4:35b-a3b-q4_K_M">qwen4:35b-a3b-q4_K_M (Deep Reasoning)</option>
-                  </select>
+                  <select id="ai-model" disabled>
+                      <option value="">No local LLM installed (Idle)</option>
+                    </select>
                   <label class="chk" style="margin:0"><input type="checkbox" id="ai-unload" /> Clear VRAM After Reply (off = 5m warm)</label>
                 </div>
                 <button class="btn" id="btn-compress-mem">Summarize to Notes</button>
               </div>
-              <div id="chat-stream" class="chat-stream"></div>
+              <div class="preset-note" id="ai-idle-banner" style="margin-bottom:8px"><strong>Local AI Idle</strong> — No local Ollama model is installed (0 MB VRAM). Your saved projects, notes, and chat history remain available. Pull a new model later to resume.</div>
+                <div id="chat-stream" class="chat-stream"></div>
               <div class="status-msg" id="ai-meta"></div>
               <div class="row-inline" style="margin-top:6px">
                 <select id="ai-preset" style="flex:1">
@@ -761,21 +761,21 @@
                 <td>Fast drafts, prompt testing, smallest disk footprint</td>
                 <td>Z-Image Turbo · 1024px · 8 steps</td>
                 <td>1024 res · 5k faces · 512px tex · Fast</td>
-                <td>Gemma 4 26B (Fast)</td>
+                <td>Idle (No Local LLM)</td>
               </tr>
               <tr>
                 <td><strong style="color:#60a5fa">⚖ Balanced</strong></td>
                 <td>Everyday YouTube/Shorts production (recommended)</td>
                 <td>Z-Image Turbo · 1024px · 8 steps</td>
                 <td>1024 res · 20k faces · 1024px tex · Auto</td>
-                <td>Gemma 4 26B (Warm)</td>
+                <td>Idle (No Local LLM)</td>
               </tr>
               <tr>
                 <td><strong style="color:#c084fc">✦ Performance</strong></td>
                 <td>Hero thumbnails, showcase 3D assets, deep reasoning</td>
                 <td>Qwen 2.1 Turbo · 1536px · 8 steps</td>
                 <td>1536 res · 50k faces · 2048px tex · Rebuild</td>
-                <td>Qwen 4 35B (Deep)</td>
+                <td>Idle (No Local LLM)</td>
               </tr>
             </table>
           </div>

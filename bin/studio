@@ -10,6 +10,11 @@ SDNEXT_DIR="/mnt/ai_data/environments/sdnext/app"
 VOICE_PY="/mnt/ai_data/environments/qwen3-tts/bin/python"
 VOICE_SCRIPT="/mnt/ai_data/agents/voice_studio.py"
 AF_DIR="/mnt/ai_data/apps/assetfurnace"
+ACEMUSIC_BIN="/home/vigneswaran-m/.local/bin/acemusic"
+ACEMUSIC_PYTHON="/mnt/ai_data/environments/acemusic/bin/python"
+ACEMUSIC_CPP_DIR="/mnt/ai_data/apps/acemusic-cpp"
+ACEMUSIC_MODELS="/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash"
+ACEMUSIC_OUT="/media/vigneswaran-m/Shared1/Music_Bank"
 CONTROL_PY="/mnt/ai_data/environments/studio-control/bin/python"
 CONTROL_UVICORN="/mnt/ai_data/environments/studio-control/bin/uvicorn"
 ASSISTANT_DIR="/mnt/ai_data/agents/ubuntu-assistant"
@@ -65,6 +70,11 @@ free_gpu() {
   stop_pattern "SD.Next" "[s]dnext/app|[l]aunch\.py.*--use-rocm"
   stop_pattern "Voice Studio" "[v]oice_studio\.py"
   stop_pattern "AssetFurnace" "[v]iewer/serve\.py"
+  if [[ -x "$ACEMUSIC_BIN" ]] && { ss -ltn 2>/dev/null | grep -q ":23765 " || pgrep -f "[a]cemusic" >/dev/null 2>&1; }; then
+    echo "Stopping ACE Music..."
+    "$ACEMUSIC_BIN" service stop >/dev/null 2>&1 || true
+  fi
+  stop_pattern "ACE Music" "[a]cemusic-lm|[a]cemusic-audio|[a]cemusic serve"
   unload_ollama
   sleep 1
   echo "GPU handoff complete."
@@ -107,12 +117,31 @@ case "${1:-status}" in
     nohup "$AF_DIR/lab" --no-browser >"$LOG_DIR/assetfurnace.log" 2>&1 &
     wait_port 8777 "AssetFurnace" "http://127.0.0.1:8777/viewer/studio.html" "$LOG_DIR/assetfurnace.log"
     ;;
+  music)
+    check_shared1
+    if [[ ! -d "$ACEMUSIC_MODELS" ]]; then
+      echo "ERROR: $ACEMUSIC_MODELS not found." >&2
+      exit 1
+    fi
+    free_gpu
+    mkdir -p "$ACEMUSIC_OUT"
+    echo "Starting ACE Music V1 Flash (:23765, Vulkan C++)..."
+    ACEMUSIC_PYTHON="$ACEMUSIC_PYTHON" \
+    ACEMUSIC_CPP_DIR="$ACEMUSIC_CPP_DIR" \
+    "$ACEMUSIC_BIN" service start \
+      --backend cpp \
+      --lm-backend cpp \
+      --models "$ACEMUSIC_MODELS" \
+      --out "$ACEMUSIC_OUT" \
+      --port 23765 \
+      >"$LOG_DIR/music.log" 2>&1
+    echo "READY: ACE Music -> http://127.0.0.1:23765/"
+    ;;
   llm)
     free_gpu
-    model="gemma4:26b-a4b-it-qat"
-    [[ "${2:-}" == "qwen" ]] && model="qwen4:35b-a3b-q4_K_M"
-    echo "GPU free for Ollama ($model). Open WebUI: http://127.0.0.1:8080"
-    ollama ps
+    echo "Local LLM is currently idle (no models installed)."
+    echo "When ready, run: ollama pull <model> and add it to LLM_MODEL_PRESETS."
+    ollama list 2>/dev/null || true
     ;;
   new)
     slug="${2:-session}"
@@ -149,7 +178,7 @@ case "${1:-status}" in
       echo "Shared1 : NOT MOUNTED"
     fi
     echo "--- Active Studio Ports ---"
-    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8777|11434|8080|5678) " || echo "No studio ports listening"
+    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8777|11434|8080|5678|23765) " || echo "No studio ports listening"
     echo "--- Ollama Loaded ---"
     ollama ps 2>/dev/null || true
     echo "--- Latest Project ---"
@@ -165,6 +194,7 @@ Usage: studio <command>
   studio image             Free GPU + launch SD.Next (:7860)
   studio voice             Free GPU + launch Voice Studio (:7861)
   studio 3d                Free GPU + launch AssetFurnace (:8777)
+  studio music             Free GPU + launch ACE Music V1 Flash (:23765)
   studio llm [gemma|qwen]  Free GPU for Ollama (:11434) / Open WebUI (:8080)
   studio control           Start 0-VRAM Control API (:8000 + /mcp) & Producer Board (:7862)
   studio control-stop      Stop Control API & Producer Board

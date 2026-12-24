@@ -678,7 +678,7 @@ def api_retry_job(job_id: str):
 
 class ReasonRequest(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=12000)
-    model: str = "gemma4:26b-a4b-it-qat"
+    model: str = ""
     system_prompt: str = ""
     unload_after: bool = True
 
@@ -778,11 +778,11 @@ class ProjectMemReq(BaseModel):
 class ThreadReq(BaseModel):
     project_id: str
     title: str = "New Chat"
-    model: str = "gemma4:26b-a4b-it-qat"
+    model: str = ""
 
 class ChatTurnReq(BaseModel):
     prompt: str = Field(..., min_length=1, max_length=12000)
-    model: str = "gemma4:26b-a4b-it-qat"
+    model: str = ""
     unload_after: bool = False
 
 @app.get("/chat/projects")
@@ -811,11 +811,17 @@ def api_chat_messages(thread_id: str):
 
 @app.post("/chat/threads/{thread_id}/send")
 def api_chat_send(thread_id: str, req: ChatTurnReq):
-    return send_chat_turn(thread_id, req.prompt, req.model, req.unload_after)
+    try:
+        return send_chat_turn(thread_id, req.prompt, req.model, req.unload_after)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 @app.post("/chat/threads/{thread_id}/compress")
-def api_chat_compress(thread_id: str, model: str = "gemma4:26b-a4b-it-qat"):
-    return compress_thread_to_memory(thread_id, model)
+def api_chat_compress(thread_id: str, model: str = ""):
+    try:
+        return compress_thread_to_memory(thread_id, model)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.get("/media/obs-clips")

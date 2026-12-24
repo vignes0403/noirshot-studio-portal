@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from tools.jobs_db import DB_PATH, log_llm_usage
-from tools.studio_tools import get_vram_used_mb
+from tools.studio_tools import LLM_MODEL_PRESETS, get_vram_used_mb
 
 OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 
@@ -106,7 +106,7 @@ def list_threads(project_id: str) -> list[dict[str, Any]]:
         ]
 
 
-def create_thread(project_id: str, title: str = "New Chat", model: str = "gemma4:26b-a4b-it-qat") -> dict[str, Any]:
+def create_thread(project_id: str, title: str = "New Chat", model: str = "") -> dict[str, Any]:
     init_chat_db()
     tid = f"th_{uuid.uuid4().hex[:8]}"
     with _conn() as c:
@@ -132,10 +132,12 @@ def get_thread_messages(thread_id: str) -> list[dict[str, Any]]:
 def send_chat_turn(
     thread_id: str,
     prompt: str,
-    model: str = "gemma4:26b-a4b-it-qat",
+    model: str = "",
     unload_after: bool = False,
 ) -> dict[str, Any]:
     init_chat_db()
+    if not LLM_MODEL_PRESETS or not (model or "").strip():
+        raise ValueError("Local LLM is currently idle (no models installed).")
     ts = _now()
     with _conn() as c:
         th = c.execute("SELECT * FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
@@ -204,8 +206,10 @@ def send_chat_turn(
     }
 
 
-def compress_thread_to_memory(thread_id: str, model: str = "gemma4:26b-a4b-it-qat") -> dict[str, Any]:
+def compress_thread_to_memory(thread_id: str, model: str = "") -> dict[str, Any]:
     init_chat_db()
+    if not LLM_MODEL_PRESETS or not (model or "").strip():
+        raise ValueError("Local LLM is currently idle (no models installed).")
     with _conn() as c:
         th = c.execute("SELECT * FROM chat_threads WHERE id = ?", (thread_id,)).fetchone()
         if not th:

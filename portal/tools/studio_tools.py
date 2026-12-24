@@ -297,18 +297,17 @@ IMAGE_MODEL_PRESETS = {
     "Keep Current SD.Next Model": "",
 }
 
-LLM_MODEL_PRESETS = [
-    "gemma4:26b-a4b-it-qat",
-    "qwen4:35b-a3b-q4_K_M",
-]
+LLM_MODEL_PRESETS: list[str] = []  # Idle: pull a model with Ollama and add its tag here later
 
 
 def run_local_llm(
     prompt: str,
-    model: str = "gemma4:26b-a4b-it-qat",
+    model: str = "",
     system_prompt: str = "",
     unload_after: bool = True,
 ) -> dict[str, Any]:
+    if not LLM_MODEL_PRESETS:
+        raise ValueError("Local LLM is currently idle (no models installed). Pull a model with Ollama to enable.")
     if model not in LLM_MODEL_PRESETS:
         raise ValueError(f"Model not in allowlist: {model}")
     if not (prompt or "").strip():

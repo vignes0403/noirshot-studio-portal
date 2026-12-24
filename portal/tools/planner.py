@@ -6,8 +6,8 @@ from tools.jobs_db import log_llm_usage
 
 OLLAMA_URL = "http://127.0.0.1:11434/api/chat"
 
-PRIMARY_MODEL = "gemma4:26b-a4b-it-qat"
-COMPLEX_MODEL = "qwen4:35b-a3b-q4_K_M"
+PRIMARY_MODEL = ""  # Idle: set after pulling a new Ollama model
+COMPLEX_MODEL = ""  # Idle: set after pulling a new Ollama model
 
 COMPLEX_PATTERNS = [
     r"\binstall\b", r"\buninstall\b", r"\bremove\b",
@@ -22,6 +22,8 @@ COMPLEX_PATTERNS = [
 
 
 def select_model(instruction):
+    if not PRIMARY_MODEL and not COMPLEX_MODEL:
+        raise RuntimeError("Local LLM is currently idle (no models installed).")
     for pattern in COMPLEX_PATTERNS:
         if re.search(pattern, instruction, re.IGNORECASE):
             return COMPLEX_MODEL

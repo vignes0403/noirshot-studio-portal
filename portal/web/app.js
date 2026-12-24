@@ -325,7 +325,7 @@ async function loadMessages(tid) {
   const { messages } = await api(`/chat/threads/${tid}/messages`);
   $("chat-stream").innerHTML = messages.length
     ? messages.map((m) => `<div class="msg msg-${esc(m.role)}">${esc(m.content)}</div>`).join("")
-    : `<div class="muted">Thread ready. Send a message to start building local continuity.</div>`;
+    : ($("ai-model") && $("ai-model").value ? `<div class="muted">Thread ready. Send a message to start building local continuity.</div>` : `<div class="muted">Local AI is idle (no model installed). Saved notes and past chats stay available.</div>`);
   $("chat-stream").scrollTop = $("chat-stream").scrollHeight;
 }
 
@@ -471,11 +471,13 @@ async function renderHudDrawer(mode) {
     box.innerHTML = `<div class="kpi-grid">` + services.map((s) => `
       <div class="gauge-card" style="align-items:flex-start;text-align:left;padding:10px 12px">
         <div style="display:flex;justify-content:space-between;width:100%;align-items:center">
-          <strong style="font-size:0.8rem;color:#e4e8ed">${esc(s.name)} :${s.port}</strong>
+          <strong style="font-size:0.8rem;color:var(--text-strong, #e4e8ed);display:flex;align-items:center;gap:7px">
+            <span class="dock-dot ${s.online ? "on" : "off"}"></span>${esc(s.name)} :${s.port}
+          </strong>
           <span class="badge ${s.online ? "b-completed" : "b-failed"}">${s.online ? "ONLINE" : "OFFLINE"}</span>
         </div>
         <div class="gauge-sub" style="margin-top:6px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">${s.online
-          ? `<a class="chip link-chip" href="${esc(s.url)}" target="_blank" rel="noopener">OPEN :${s.port} ↗</a>`
+          ? `<a class="btn ok btn-xs" href="${esc(s.url)}" target="_blank" rel="noopener">Open WebUI ↗</a>`
           : (s.launch_endpoint
               ? `<button class="btn primary btn-xs" data-dock-launch="${esc(s.launch_endpoint)}" data-dock-name="${esc(s.name)}" type="button">Launch</button><span class="muted">${esc(s.hint)}</span>`
               : esc(s.hint))}</div>
@@ -1451,7 +1453,7 @@ function friendlyWorkflow(wf) {
       dubVoice: false,
       vidModel: "WAN 2.2 5B T2V", vidAspect: "832x480", vidFrames: "73", vidSteps: 18, vidCfg: 5.0, vidCrf: "crf=23",
       d3Cleanup: "fast", d3Faces: "5000", d3Res: "1024", d3Tex: "512",
-      chatModel: "gemma4:26b-a4b-it-qat",
+      chatModel: "",
     },
     balanced: {
       summary: "Balanced — Overall efficiency for daily production (1024px Z-Image · 720p 3s WAN 5B CRF 19 · 20k 3D · Full Dub)",
@@ -1459,15 +1461,15 @@ function friendlyWorkflow(wf) {
       dubVoice: true,
       vidModel: "WAN 2.2 5B T2V", vidAspect: "1280x704", vidFrames: "73", vidSteps: 25, vidCfg: 5.0, vidCrf: "crf=19",
       d3Cleanup: "auto", d3Faces: "20000", d3Res: "1024", d3Tex: "1024",
-      chatModel: "gemma4:26b-a4b-it-qat",
+      chatModel: "",
     },
     performance: {
-      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Qwen 4 35B)",
+      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Local Chat Idle)",
       imgModel: "Qwen Image 2.1 Turbo (Quality)", imgSize: "auto", imgW: 1536, imgH: 1536, imgSteps: 8, imgCfg: 1.0,
       dubVoice: true,
       vidModel: "WAN 2.2 A14B SDNQ T2V", vidAspect: "1280x704", vidFrames: "121", vidSteps: 30, vidCfg: 3.5, vidCrf: "crf=16",
       d3Cleanup: "rebuild", d3Faces: "50000", d3Res: "1536", d3Tex: "2048",
-      chatModel: "qwen4:35b-a3b-q4_K_M",
+      chatModel: "",
     },
   };
 
@@ -1511,7 +1513,7 @@ function friendlyWorkflow(wf) {
     }
 
     // 5. Local Chat default model
-    if ($("ai-model")) $("ai-model").value = p.chatModel;
+    if ($("ai-model") && p.chatModel && [...$("ai-model").options].some((o) => o.value === p.chatModel)) $("ai-model").value = p.chatModel;
 
     try { localStorage.setItem("noirshot_studio_profile", key); } catch (_) {}
   }
@@ -2313,3 +2315,53 @@ function friendlyWorkflow(wf) {
     if (radarPanel.classList.contains("active")) syncMcTimer();
   }
 })();
+
+
+// === LOCAL LLM IDLE / AUTO-SYNC ===
+async function syncLocalLlmIdleState() {
+  const sel = $("ai-model");
+  const promptEl = $("ai-prompt");
+  const sendBtn = $("btn-run-ai");
+  const compBtn = $("btn-compress-mem");
+  const unloadEl = $("ai-unload");
+  const banner = $("ai-idle-banner");
+  const meta = $("ai-meta");
+  if (!sel) return;
+
+  let models = [];
+  try {
+    const data = await api("/models");
+    models = Array.isArray(data.llm_models) ? data.llm_models.filter(Boolean) : [];
+  } catch (_) {
+    models = [];
+  }
+
+  if (!models.length) {
+    sel.innerHTML = `<option value="">No local LLM installed (Idle)</option>`;
+    sel.value = "";
+    sel.disabled = true;
+    if (promptEl) {
+      promptEl.disabled = true;
+      promptEl.placeholder = "Local AI is idle — pull an Ollama model later to chat.";
+    }
+    if (sendBtn) { sendBtn.disabled = true; sendBtn.title = "No local LLM installed"; }
+    if (compBtn) { compBtn.disabled = true; compBtn.title = "No local LLM installed"; }
+    if (unloadEl) unloadEl.disabled = true;
+    if (banner) banner.style.display = "";
+    if (meta && !meta.textContent.trim()) meta.textContent = "Status: Idle (no local LLM installed · 0 MB VRAM)";
+  } else {
+    const prev = sel.value;
+    sel.innerHTML = models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    if (models.includes(prev)) sel.value = prev;
+    sel.disabled = false;
+    if (promptEl) {
+      promptEl.disabled = false;
+      promptEl.placeholder = "Continue this project chat...";
+    }
+    if (sendBtn) { sendBtn.disabled = false; sendBtn.title = ""; }
+    if (compBtn) { compBtn.disabled = false; compBtn.title = ""; }
+    if (unloadEl) unloadEl.disabled = false;
+    if (banner) banner.style.display = "none";
+  }
+}
+syncLocalLlmIdleState();
