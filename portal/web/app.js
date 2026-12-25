@@ -411,7 +411,7 @@ if ($("btn-apply-preset")) $("btn-apply-preset").onclick = applyNoirshotPreset;
 // --- Top HUD Storage & Partition Toggle ---
 async function refreshStorageDrawer() {
   const box = $("storage-drawer");
-  box.innerHTML = `<div class="muted">Checking /, /mnt/ai_data, and Shared1...</div>`;
+  box.innerHTML = `<div class="muted">Checking /, /mnt/ai_data, /mnt/ai_vault, and Shared1...</div>`;
   try {
     const { partitions } = await api("/diagnostics/storage");
     box.innerHTML = `<div class="kpi-grid">` + partitions.map((p) => {
@@ -2776,7 +2776,7 @@ syncLocalLlmIdleState();
       if (box) {
         box.innerHTML = items.length
           ? items.map((l) => `<span class="chip" style="margin-right:6px">${esc(l.name)} · ${l.size_mb} MB</span>`).join("")
-          : `<span class="muted">None installed yet — drop trained <code>.safetensors</code> files into <code>Shared1/AI_Models/ComfyUI/loras/</code>.</span>`;
+          : `<span class="muted">None installed yet — drop trained <code>.safetensors</code> files into <code>/mnt/ai_vault/models/ComfyUI/loras/</code>.</span>`;
       }
     } catch (e) {
       if ($("img-loras-list")) $("img-loras-list").textContent = `ERR: ${e.message}`;

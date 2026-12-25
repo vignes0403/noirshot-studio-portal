@@ -244,7 +244,7 @@ def get_storage_and_drives() -> dict[str, Any]:
             pass
 
     mounts: list[dict[str, Any]] = []
-    for target in ("/", "/mnt/ai_data", "/media/vigneswaran-m/Shared1"):
+    for target in ("/", "/mnt/ai_data", "/mnt/ai_vault", "/media/vigneswaran-m/Shared1"):
         if not os.path.exists(target):
             mounts.append({"target": target, "mounted": False})
             continue
@@ -572,7 +572,8 @@ def get_storage_status() -> dict[str, Any]:
     targets = [
         {"label": "Root OS (256GB SSD)", "path": "/"},
         {"label": "AI Drive (ext4)", "path": "/mnt/ai_data"},
-        {"label": "Shared SSD (512GB NTFS)", "path": "/media/vigneswaran-m/Shared1"},
+        {"label": "AI Vault (357GB ext4)", "path": "/mnt/ai_vault"},
+        {"label": "Shared Bridge (120GB NTFS)", "path": "/media/vigneswaran-m/Shared1"},
     ]
     rows = []
     for t in targets:

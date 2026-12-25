@@ -26,7 +26,7 @@ QWEN_BATCH_SCRIPT = "/mnt/ai_data/agents/qwen_tts_batch.py"
 WHISPER_SCRIPT = "/mnt/ai_data/agents/tamil_to_en_srt.py"
 ACEMUSIC_BIN = "/home/vigneswaran-m/.local/bin/acemusic"
 ACEMUSIC_URL = "http://127.0.0.1:23765"
-ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash")
+ACEMUSIC_MODELS_HOME = Path("/mnt/ai_vault/models/ACE-Music-V1-Flash")
 ACEMUSIC_OUT_DIR = Path("/media/vigneswaran-m/Shared1/Music_Bank")
 COMFYUI_URL = "http://127.0.0.1:8188"
 COMFYUI_APP_DIR = Path("/mnt/ai_data/environments/comfyui/app")
@@ -47,6 +47,7 @@ _comfy_watchdog_thread: threading.Thread | None = None
 PROJECTS_ROOT = Path("/mnt/ai_data/outputs/projects")
 ALLOWED_MEDIA_ROOTS = (
     Path("/mnt/ai_data/outputs").resolve(),
+    Path("/mnt/ai_vault").resolve(),
     Path("/media/vigneswaran-m/Shared1").resolve(),
     COMFYUI_OUT_DIR.resolve(),
     Path("/tmp").resolve(),
@@ -307,7 +308,7 @@ def srt_to_noirshot_ass(srt_path: Path, ass_path: Path) -> Path:
 
 
 IMAGE_MODEL_PRESETS = {
-    "FLUX 3 Image Klein (ComfyUI)": "Distilled INT8 (:8188, Shared1/AI_Models/ComfyUI)",
+    "FLUX 3 Image Klein (ComfyUI)": "Distilled INT8 (:8188, /mnt/ai_vault/models/ComfyUI)",
 }
 
 LLM_MODEL_PRESETS: list[str] = []  # Idle: pull a model with Ollama and add its tag here later
@@ -379,7 +380,7 @@ AF_ROOT = Path("/mnt/ai_data/apps/assetfurnace")
 AF_PY = AF_ROOT / ".venv/bin/python"
 AF_URL = "http://127.0.0.1:8777"
 AF_OUTPUT_ROOT = (AF_ROOT / "output").resolve()
-AF_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI_Models")
+AF_MODELS_HOME = Path("/mnt/ai_vault/models")
 _AF_HELP_CACHE: dict[str, str] = {}
 
 
@@ -468,7 +469,7 @@ def get_assetfurnace_status() -> dict[str, Any]:
     biref_ready = (
         any(
             d.is_dir() and any("birefnet" in f.name.lower() and f.suffix.lower() == ".onnx" for f in d.iterdir())
-            for d in (sv_dir, AF_MODELS_HOME, Path.home() / ".u2net")
+            for d in (sv_dir, AF_MODELS_HOME / "u2net", AF_MODELS_HOME, Path.home() / ".u2net")
         )
         or (
             AF_MODELS_HOME.is_dir()
@@ -507,7 +508,8 @@ def get_assetfurnace_status() -> dict[str, Any]:
         "online": _af_port_open(),
         "url": f"{AF_URL}/viewer/studio.html",
         "installed": (AF_ROOT / "lab").is_file(),
-        "shared1_mounted": AF_MODELS_HOME.exists(),
+        "vault_mounted": AF_MODELS_HOME.exists(),
+        "shared1_mounted": Path("/media/vigneswaran-m/Shared1").exists(),
         "components": {
             "pixal3d_sv": {"ready": len(sv_ggufs) > 0, "gguf_files": len(sv_ggufs)},
             "pixal3d_mv": {"ready": len(mv_ggufs) > 0, "gguf_files": len(mv_ggufs)},
@@ -525,7 +527,7 @@ def get_assetfurnace_status() -> dict[str, Any]:
 
 def launch_assetfurnace_ui() -> dict[str, Any]:
     if not AF_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models is not mounted")
+        raise RuntimeError("/mnt/ai_vault/models is not mounted")
     _run_allowlisted([STUDIO_BIN, "3d"], timeout=60)
     return get_assetfurnace_status()
 
@@ -561,7 +563,7 @@ def get_music_status() -> dict[str, Any]:
 def launch_music_ui() -> dict[str, Any]:
     """Free GPU workloads via `studio music` and start ACE Music V1 Flash on :23765."""
     if not ACEMUSIC_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash is not mounted")
+        raise RuntimeError("/mnt/ai_vault/models/ACE-Music-V1-Flash is not mounted")
     _run_allowlisted([STUDIO_BIN, "music"], timeout=120)
     return get_music_status()
 
@@ -1141,7 +1143,7 @@ def generate_music_track(
         raise ValueError("Format must be flac, wav, or mp3")
     dur = max(10, min(int(duration), 600))
     if not ACEMUSIC_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash is not mounted")
+        raise RuntimeError("/mnt/ai_vault/models/ACE-Music-V1-Flash is not mounted")
 
     ACEMUSIC_OUT_DIR.mkdir(parents=True, exist_ok=True)
     status = get_music_status()
@@ -1390,7 +1392,7 @@ def run_assetfurnace_3d(
     lods: str = "5000,2500,1000",
 ) -> dict[str, Any]:
     if not AF_MODELS_HOME.exists():
-        raise RuntimeError("/media/vigneswaran-m/Shared1/AI_Models is not mounted")
+        raise RuntimeError("/mnt/ai_vault/models is not mounted")
 
     front_path = _validate_af_image(input_image) if (input_image or "").strip() else None
     back_path = _validate_af_image(back_image) if (back_image or "").strip() else None
@@ -1550,7 +1552,7 @@ IMAGES_GENERATED_DIR = ALLOWED_IMAGE_ROOT / "generated"
 IMAGES_EDITS_DIR = ALLOWED_IMAGE_ROOT / "edits"
 IMAGES_EDITS_INPUTS_DIR = IMAGES_EDITS_DIR / "_inputs"
 IMAGES_DATASETS_DIR = ALLOWED_IMAGE_ROOT / "datasets"
-COMFY_LORAS_DIR = Path("/media/vigneswaran-m/Shared1/AI_Models/ComfyUI/loras")
+COMFY_LORAS_DIR = Path("/mnt/ai_vault/models/ComfyUI/loras")
 FLUX3_EDIT_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_edit_api.json")
 FLUX3_T2I_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_t2i_api.json")
 UNSLOTH_ENV_DIR = Path("/mnt/ai_data/environments/unsloth")
@@ -1607,7 +1609,7 @@ def _resolve_image_input_path(path_str: str) -> Path:
 
 
 def list_image_loras() -> list[dict[str, Any]]:
-    """List trained *.safetensors LoRA files in Shared1/AI_Models/ComfyUI/loras/."""
+    """List trained *.safetensors LoRA files in /mnt/ai_vault/models/ComfyUI/loras/."""
     if not COMFY_LORAS_DIR.is_dir():
         return []
     out: list[dict[str, Any]] = []

@@ -123,7 +123,7 @@ def list_available_models() -> dict[str, Any]:
             "Flow B: Flash + YuE2 BF16 (Primary)": "ComfyUI v0.50.0 (:8188, solo creator waiver in yue2__MODEL_LICENSE)",
             "Flow A: Flash BF16 (Commercial Backup)": "ComfyUI v0.50.0 (:8188, VAEDecodeAudioTiled 64/16)",
             "ACE-Step 1.5 XL Base": "ComfyUI v0.50.0 (:8188, editing / LoRA)",
-            "ACE Music V1 Flash (Legacy)": "Vulkan C++ (:23765, Shared1/AI_Models/ACE-Music-V1-Flash)",
+            "ACE Music V1 Flash (Legacy)": "Vulkan C++ (:23765, /mnt/ai_vault/models/ACE-Music-V1-Flash)",
         },
     }
 

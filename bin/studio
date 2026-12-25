@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+VAULT_MOUNT="/mnt/ai_vault"
+VAULT_MODELS="/mnt/ai_vault/models"
 SHARED_MOUNT="/media/vigneswaran-m/Shared1"
 PROJECTS_ROOT="/mnt/ai_data/outputs/projects"
 LOG_DIR="/tmp/noirshot-studio"
@@ -12,7 +14,7 @@ AF_DIR="/mnt/ai_data/apps/assetfurnace"
 ACEMUSIC_BIN="/home/vigneswaran-m/.local/bin/acemusic"
 ACEMUSIC_PYTHON="/mnt/ai_data/environments/acemusic/bin/python"
 ACEMUSIC_CPP_DIR="/mnt/ai_data/apps/acemusic-cpp"
-ACEMUSIC_MODELS="/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash"
+ACEMUSIC_MODELS="$VAULT_MODELS/ACE-Music-V1-Flash"
 ACEMUSIC_OUT="/media/vigneswaran-m/Shared1/Music_Bank"
 COMFYUI_DIR="/mnt/ai_data/environments/comfyui/app"
 COMFYUI_PY="/mnt/ai_data/environments/comfyui/app/venv/bin/python"
@@ -21,9 +23,16 @@ CONTROL_UVICORN="/mnt/ai_data/environments/studio-control/bin/uvicorn"
 ASSISTANT_DIR="/mnt/ai_data/agents/ubuntu-assistant"
 BOARD_SCRIPT="/mnt/ai_data/agents/studio_board.py"
 
+check_vault() {
+  if ! mountpoint -q "$VAULT_MOUNT"; then
+    echo "ERROR: $VAULT_MOUNT is NOT mounted. Mount AI_VAULT before launching GPU apps." >&2
+    exit 1
+  fi
+}
+
 check_shared1() {
   if ! mountpoint -q "$SHARED_MOUNT"; then
-    echo "ERROR: $SHARED_MOUNT is NOT mounted. Mount Shared1 before launching GPU apps." >&2
+    echo "ERROR: $SHARED_MOUNT is NOT mounted. Mount Shared1 before launching bridge-dependent apps." >&2
     exit 1
   fi
 }
@@ -100,18 +109,19 @@ case "${1:-status}" in
     free_gpu
     ;;
   voice)
-    check_shared1
+    check_vault
     free_gpu
     nohup "$VOICE_PY" "$VOICE_SCRIPT" >"$LOG_DIR/voice.log" 2>&1 &
     wait_port 7861 "Voice Studio" "http://127.0.0.1:7861/" "$LOG_DIR/voice.log"
     ;;
   3d)
-    check_shared1
+    check_vault
     free_gpu
     nohup "$AF_DIR/lab" --no-browser >"$LOG_DIR/assetfurnace.log" 2>&1 &
     wait_port 8777 "AssetFurnace" "http://127.0.0.1:8777/viewer/studio.html" "$LOG_DIR/assetfurnace.log"
     ;;
   music)
+    check_vault
     check_shared1
     if [[ ! -d "$ACEMUSIC_MODELS" ]]; then
       echo "ERROR: $ACEMUSIC_MODELS not found." >&2
@@ -132,7 +142,7 @@ case "${1:-status}" in
     echo "READY: ACE Music -> http://127.0.0.1:23765/"
     ;;
   comfyui)
-    check_shared1
+    check_vault
     free_gpu
     echo "Starting ComfyUI (:8188, ROCm)..."
     setsid bash -c 'cd "$1" && exec "$2" main.py --listen 127.0.0.1 --port 8188 --reserve-vram 2 --use-pytorch-cross-attention --disable-auto-launch' _ "$COMFYUI_DIR" "$COMFYUI_PY" </dev/null >>"$LOG_DIR/comfyui.log" 2>&1 &
@@ -203,6 +213,11 @@ case "${1:-status}" in
     ;;
   status)
     echo "=== NOIRSHOT STUDIO STATUS ==="
+    if mountpoint -q "$VAULT_MOUNT"; then
+      echo "AI_VAULT: MOUNTED ($VAULT_MOUNT)"
+    else
+      echo "AI_VAULT: NOT MOUNTED"
+    fi
     if mountpoint -q "$SHARED_MOUNT"; then
       echo "Shared1 : MOUNTED ($SHARED_MOUNT)"
     else
@@ -220,7 +235,7 @@ case "${1:-status}" in
   *)
     cat <<USAGE
 Usage: studio <command>
-  studio status            Show Shared1 mount, ports, Ollama, VRAM, latest project
+  studio status            Show AI_VAULT & Shared1 mounts, ports, Ollama, VRAM, latest project
   studio free              Stop all heavy GPU apps & unload Ollama models
   studio voice             Free GPU + launch Voice Studio (:7861)
   studio 3d                Free GPU + launch AssetFurnace (:8777)

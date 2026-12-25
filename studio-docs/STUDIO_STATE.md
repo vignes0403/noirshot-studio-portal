@@ -16,7 +16,8 @@
 | :--- | :--- | :--- |
 | Root OS SSD | `/` (ext4 — OS, binaries, Ollama models; no large caches) | VERIFIED |
 | AI Data Partition | `/mnt/ai_data` (ext4 — venvs, apps, active projects) | VERIFIED |
-| Shared Model Vault | `/media/vigneswaran-m/Shared1` (`/dev/sda2`, NTFS3 rw — weights only, never venvs) | VERIFIED |
+| AI Vault (Active Models) | `/mnt/ai_vault` (`/dev/sda3`, 357G ext4, 1% reserved — `/mnt/ai_vault/models/` active weights store) | VERIFIED |
+| Shared Bridge (NTFS) | `/media/vigneswaran-m/Shared1` (`/dev/sda2`, 120G NTFS3 rw — `Music_Bank`, `Output`, `Edits`, OBS clips; old `AI_Models/` pending manual delete) | VERIFIED |
 | **Docs Repo Root** | `/home/vigneswaran-m/agent-workspace/studio-docs` | VERIFIED |
 | **Master Index File** | `/home/vigneswaran-m/agent-workspace/studio-docs/STUDIO_STATE.md` | VERIFIED |
 | **Branches Folder** | `/home/vigneswaran-m/agent-workspace/studio-docs/branches/` | VERIFIED |
@@ -33,13 +34,13 @@
 | Studio Switcher Infra | `UNVERIFIED` (update path once infra flow finalizes) | UNVERIFIED |
 
 ## 2. Models (Active vs. Retired)
-| Workload | Role | Active Model / Exact Shared1 Path |
+| Workload | Role | Active Model / Exact Vault Path |
 | :--- | :--- | :--- |
-| Image | Edit / T2I (Distilled) | `black-forest-labs/flux-3-image-klein-comfy` INT8 + `qwen3vl_4b_int8_convrot` + `qwen3.5_9b_flux3_prompt_upsampler_w4a8` + `flux2-vae` (`Shared1/AI_Models/ComfyUI/`, `loras/` ready) |
-| 3D | Mesh / Matte / Detail | Pixal3D C++ (`Shared1/AI_Models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`Shared1/AI_Models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
+| Image | Edit / T2I (Distilled) | `black-forest-labs/flux-3-image-klein-comfy` INT8 + `qwen3vl_4b_int8_convrot` + `qwen3.5_9b_flux3_prompt_upsampler_w4a8` + `flux2-vae` (`/mnt/ai_vault/models/ComfyUI/`, `loras/` ready) |
+| 3D | Mesh / Matte / Detail | Pixal3D C++ (`/mnt/ai_vault/models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`/mnt/ai_vault/models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
 | Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak *(removed 2026-12-24)* |
 | LLM (Local) | Everyday+Vision / Complex | `gemma4:26b-a4b-it-qat` (15 GB, 60.38 tok/s, 97% GPU / 3% CPU) · `qwen4:35b-a3b-q4_K_M` (36 GB, 34.96 tok/s, 4.42/5) |
-| Music | Instrumental / Full Song | ACE Music V1 Flash (`--backend cpp --lm-backend cpp`, `Vulkan0` `RADV GFX1200`, `Shared1/AI_Models/ACE-Music-V1-Flash`) |
+| Music | Instrumental / Full Song | ACE Music V1 Flash (`--backend cpp --lm-backend cpp`, `Vulkan0` `RADV GFX1200`, `/mnt/ai_vault/models/ACE-Music-V1-Flash`) |
 | LLM (Cloud) | Zero-VRAM Infra | OpenCode Free (`DeepSeek V4.1 Flash Free`, `Hy4 flash Free`) · OpenRouter (`$10` loaded, `$7` key cap, `1,000 :free/day`) |
 
 - **Retired / Dropped (Do Not Re-Suggest):** SD.Next (`:7860`, app + venv + 30G `Shared1/AI_Models/SDNext` + Z-Image Turbo / Qwen Image 2.1 removed 2026-12-25), Chatterbox (venv + 3.0 GB NTFS removed), Indic-Speak (6.7G NTFS + scratch + API label removed 2026-12-24), TRELLIS2_HF (12K stub removed 2026-12-24), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
@@ -92,3 +93,4 @@
 - **2026-12-25 | Pass 4A+4B Retire SD.Next + FLUX 3 Image Klein + 5-Tab Image Studio:**
   - **Cleanup & Weights (4A):** Removed SD.Next (`:7860`, 19G `du`/3G net `/mnt/ai_data` + 30G `Shared1`), `~/klein-monitor`, and 20 old `.backups`; verified `torch 2.15.0+rocm10.2.0`/`comfy-kitchen 0.2.45` (`comfyui`) & `qwen3-tts` intact; downloaded lean FLUX 3 Image Klein Distilled INT8 + `qwen3vl_4b_int8_convrot` + `qwen3.5_9b_flux3_prompt_upsampler_w4a8` + `flux2-vae` + `licenses/flux3_klein__LICENSE` (`Shared1/AI_Models/ComfyUI/`, 16.5 GiB). Edit API smoke test passed in `39.35s` (`15358.8 MiB` peak VRAM, native ROCm `asym_w4a8_int8`).
   - **T2I, Backend & 5-Tab UI (4B):** Added `workflows/flux3_klein_t2i_api.json` (smoke test `54.62s`, `14802.0 MiB` peak VRAM, `mtp: "off"`, LoRA guard); extended `studio sync` allowlist (`diagnostics.py`, `flux3_klein_{edit,t2i}_api.json`); added `/images/{loras,library,file,datasets,upload,batch,edit}` + `/trainer/{status,launch,stop}` (`jobs.sqlite` queue, strict `ALLOWED_IMAGE_ROOT` checks); split Create Studio into 5 tabs (`Voice`, `Image Studio`, `Tamil → English Dub`, `3D Models`, `Music & Riffs`) with training-first datasets/captions/LoRA UI, zero stale `SD.Next`/`Qwen 2.1`/`Z-Image`/`WAN 2.2` strings.
+- **2026-12-25 | AI Vault Model Migration (`sda3`, 357G ext4, 1% reserved):** Repointed ComfyUI (`extra_model_paths.yaml`), ACE Music (`~/.config/acemusic/settings.json`), AssetFurnace (`output/.models-folder`), `studio` CLI (`check_vault` + dual mount status), `studio_tools.py`, `diagnostics.py`, `api.py`, `web/{index.html,app.js}`, and `voice_studio.py` from `Shared1/AI_Models/` to `/mnt/ai_vault/models/`. Preserved all `Shared1` media-bridge paths (`Music_Bank`, `Output`, `Edits`, OBS clip scanner, `worker.py:354`) and left old `Shared1/AI_Models/` intact for manual deletion. Smoke-tested Portal `:8000`, ComfyUI `:8188`, AssetFurnace `:8777`, and ACE Music `:23765` (all passed; ended idle via `studio free`).
