@@ -27,7 +27,17 @@ from tools.jobs_db import (
     record_stage,
     set_job_approval,
 )
-from tools.studio_tools import ACEMUSIC_OUT_DIR, IMAGE_MODEL_PRESETS, LLM_MODEL_PRESETS, ensure_project_dir, run_local_llm, sanitize_slug, studio_free, validate_media_input
+from tools.studio_tools import (
+    ACEMUSIC_OUT_DIR,
+    IMAGE_MODEL_PRESETS,
+    LLM_MODEL_PRESETS,
+    ensure_project_dir,
+    normalize_studio_profile,
+    run_local_llm,
+    sanitize_slug,
+    studio_free,
+    validate_media_input,
+)
 from tools.studio_tools import (
     ALLOWED_IMAGE_ROOT,
     IMAGES_DATASETS_DIR,
@@ -36,6 +46,7 @@ from tools.studio_tools import (
     IMAGES_GENERATED_DIR,
     MUSIC_MASTERED_DIR,
     MUSIC_STEMS_DIR,
+    TRAINER_DATASETS_DIR,
     _DATASET_IMG_EXTS,
     _safe_dataset_name,
     _safe_image_basename,
@@ -47,6 +58,7 @@ from tools.studio_tools import (
     get_dataset,
     get_music_status,
     get_trainer_status,
+    get_watchdog_telemetry,
     launch_assetfurnace_ui,
     launch_comfyui,
     launch_music_ui,
@@ -63,9 +75,12 @@ from tools.studio_tools import (
     resolve_music_file,
     save_dataset_caption,
     start_comfyui_idle_watchdog,
+    start_studio_idle_watchdog,
     stop_comfyui,
     stop_comfyui_idle_watchdog,
+    stop_studio_idle_watchdog,
     stop_trainer,
+    touch_service_activity,
 )
 from tools.catalog import get_live_catalog
 from tools.chat_store import compress_thread_to_memory, create_project, create_thread, get_thread_messages, list_projects, list_threads, send_chat_turn, update_project_memory
@@ -206,6 +221,7 @@ async def lifespan(app: FastAPI):
     init_db()
     start_worker()
     start_comfyui_idle_watchdog()
+    start_studio_idle_watchdog()
     mcp_lifespan = getattr(mcp_app, "lifespan", None)
     try:
         if mcp_lifespan is not None:
@@ -214,12 +230,23 @@ async def lifespan(app: FastAPI):
         else:
             yield
     finally:
+        stop_studio_idle_watchdog()
         stop_comfyui_idle_watchdog()
         stop_worker()
 
 
 app = FastAPI(title="NOIRSHOT Studio Control API", lifespan=lifespan)
 app.mount("/mcp", mcp_app)
+
+
+@app.middleware("http")
+async def _watchdog_activity_middleware(request, call_next):
+    path = request.url.path or ""
+    if path.startswith("/3d/"):
+        touch_service_activity("assetfurnace")
+    elif path.startswith("/music/"):
+        touch_service_activity("acemusic")
+    return await call_next(request)
 
 
 class InstructionRequest(BaseModel):
@@ -309,7 +336,19 @@ def diagnostic_endpoint(name: str):
         return _collect_all_ssd_thermals()
     if name not in DIAG_TOOLS:
         raise HTTPException(status_code=400, detail="Diagnostic not permitted")
-    return run_diagnostic(name)
+    data = run_diagnostic(name)
+    if name == "dock" and isinstance(data, dict):
+        wd = get_watchdog_telemetry()
+        data["watchdog"] = wd
+        svcs = data.get("services") or []
+        name_to_key = {"AssetFurnace": "assetfurnace", "ACE Music": "acemusic"}
+        for svc in svcs:
+            wkey = name_to_key.get(svc.get("name"))
+            if wkey and wkey in wd.get("services", {}):
+                wstate = wd["services"][wkey]
+                svc["idle_sec"] = wstate["idle_sec"]
+                svc["auto_stop_in_sec"] = wstate["auto_stop_in_sec"]
+    return data
 
 
 @app.post("/assistant")
@@ -713,6 +752,8 @@ def api_list_jobs(limit: int = 25):
 def api_create_job(req: CreateJobRequest):
     slug = sanitize_slug(req.project_slug)
     payload = dict(req.payload)
+    if "profile" in payload:
+        payload["profile"] = normalize_studio_profile(str(payload.get("profile") or ""))
     if req.workflow == "tamil_video_to_dub":
         if not payload.get("input_media"):
             raise HTTPException(status_code=400, detail="payload.input_media is required")
@@ -1349,6 +1390,7 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
     root = Path("/mnt/ai_data/outputs/projects").resolve()
     music_root = ACEMUSIC_OUT_DIR.resolve()
     images_root = ALLOWED_IMAGE_ROOT.resolve()
+    datasets_root = TRAINER_DATASETS_DIR.resolve()
     raw_path = (req.path or "").strip() if req else ""
     if raw_path:
         target = Path(raw_path).resolve()
@@ -1360,6 +1402,7 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
         target.is_relative_to(root)
         or target.is_relative_to(music_root)
         or target.is_relative_to(images_root)
+        or target.is_relative_to(datasets_root)
     )
     if not allowed or not target.is_dir():
         raise HTTPException(status_code=400, detail="Folder not permitted or not found")

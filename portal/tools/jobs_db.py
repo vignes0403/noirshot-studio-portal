@@ -150,6 +150,20 @@ def claim_next_queued_job(exclude_workflows: tuple[str, ...] = ()) -> dict[str, 
     return get_job(job_id)
 
 
+def has_active_jobs_for_workflows(workflows: tuple[str, ...]) -> bool:
+    """Return True if any queued or running job exists for the given workflows."""
+    if not workflows:
+        return False
+    init_db()
+    placeholders = ",".join("?" for _ in workflows)
+    with _connect() as conn:
+        row = conn.execute(
+            f"SELECT 1 FROM jobs WHERE status IN ('queued', 'running') AND workflow IN ({placeholders}) LIMIT 1",
+            tuple(workflows),
+        ).fetchone()
+    return row is not None
+
+
 def finish_job(
     job_id: str,
     status: str,

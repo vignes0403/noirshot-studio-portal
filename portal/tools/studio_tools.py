@@ -18,7 +18,7 @@ from urllib.parse import quote
 import httpx
 
 from tools.diagnostics import get_vram_used_mb_fast
-from tools.jobs_db import log_llm_usage
+from tools.jobs_db import has_active_jobs_for_workflows, log_llm_usage
 
 STUDIO_BIN = "/home/vigneswaran-m/.local/bin/studio"
 QWEN_PY = "/mnt/ai_data/environments/qwen3-tts/bin/python"
@@ -52,6 +52,17 @@ ALLOWED_MEDIA_ROOTS = (
     COMFYUI_OUT_DIR.resolve(),
     Path("/tmp").resolve(),
 )
+
+
+STUDIO_PROFILES: tuple[str, ...] = ("balanced", "performance")
+
+
+def normalize_studio_profile(profile: str | None) -> str:
+    """Return 'balanced' or 'performance'; legacy 'speed' or unknown values normalize to 'balanced'."""
+    key = (profile or "").strip().lower()
+    if key == "performance":
+        return "performance"
+    return "balanced"
 
 
 def sanitize_slug(slug: str) -> str:
@@ -525,10 +536,252 @@ def get_assetfurnace_status() -> dict[str, Any]:
     }
 
 
+def _stop_pattern_local(pattern: str) -> bool:
+    """Stop processes matching regex pattern cleanly (TERM -> wait 5s -> KILL)."""
+    check = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True, check=False)
+    if check.returncode != 0:
+        return False
+    subprocess.run(["pkill", "-TERM", "-f", pattern], capture_output=True, check=False)
+    for _ in range(5):
+        time.sleep(1.0)
+        if subprocess.run(["pgrep", "-f", pattern], capture_output=True, check=False).returncode != 0:
+            return True
+    subprocess.run(["pkill", "-KILL", "-f", pattern], capture_output=True, check=False)
+    return True
+
+
+def _acemusic_port_open() -> bool:
+    try:
+        with _af_socket.create_connection(("127.0.0.1", 23765), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
+def stop_assetfurnace() -> dict[str, Any]:
+    """Stop only AssetFurnace (:8777) cleanly without disturbing other GPU services."""
+    stopped = _stop_pattern_local(r"[v]iewer/serve\.py")
+    with _STUDIO_WATCHDOG_LOCK:
+        _WATCHED_LAST_ACTIVE.pop("assetfurnace", None)
+    return {"ok": True, "stopped": stopped, "online": _af_port_open()}
+
+
+def stop_music() -> dict[str, Any]:
+    """Stop only legacy ACE Music (:23765) cleanly without disturbing other GPU services."""
+    had_proc = _acemusic_port_open()
+    if Path(ACEMUSIC_BIN).is_file() and had_proc:
+        subprocess.run([ACEMUSIC_BIN, "service", "stop"], capture_output=True, text=True, timeout=20, check=False)
+    stopped_extra = _stop_pattern_local(r"[a]cemusic-lm|[a]cemusic-audio|[a]cemusic serve")
+    with _STUDIO_WATCHDOG_LOCK:
+        _WATCHED_LAST_ACTIVE.pop("acemusic", None)
+    return {"ok": True, "stopped": bool(had_proc or stopped_extra), "online": _acemusic_port_open()}
+
+
+# === PASS 3E: 15-MINUTE AUTO-IDLE WATCHDOG (:8777 & :23765) ===
+try:
+    STUDIO_IDLE_TIMEOUT_SEC = max(0, int(os.environ.get("STUDIO_IDLE_TIMEOUT_SEC", "900")))
+except ValueError:
+    STUDIO_IDLE_TIMEOUT_SEC = 900
+STUDIO_WATCHDOG_POLL_SEC = 60.0
+_STUDIO_WATCHDOG_LOCK = threading.Lock()
+_STUDIO_WATCHDOG_STOP = threading.Event()
+_STUDIO_WATCHDOG_THREAD: threading.Thread | None = None
+_WATCHED_LAST_ACTIVE: dict[str, float] = {}
+_WATCHED_SERVICES: dict[str, dict[str, Any]] = {
+    "assetfurnace": {
+        "label": "AssetFurnace (:8777)",
+        "port": 8777,
+        "workflows": ("image_or_prompt_to_3d",),
+    },
+    "acemusic": {
+        "label": "ACE Music (:23765)",
+        "port": 23765,
+        "workflows": ("music", "music_stems"),
+    },
+}
+
+
+def touch_service_activity(service: str, now: float | None = None) -> None:
+    """Record activity for a watched service so its auto-idle timer resets."""
+    if service not in _WATCHED_SERVICES:
+        return
+    ts = time.monotonic() if now is None else float(now)
+    with _STUDIO_WATCHDOG_LOCK:
+        _WATCHED_LAST_ACTIVE[service] = ts
+
+
+def _is_watched_service_running(service: str) -> bool:
+    if service == "assetfurnace":
+        return _af_port_open()
+    if service == "acemusic":
+        return _acemusic_port_open()
+    return False
+
+
+def _is_assetfurnace_busy() -> bool:
+    if has_active_jobs_for_workflows(_WATCHED_SERVICES["assetfurnace"]["workflows"]):
+        return True
+    proc = subprocess.run(
+        ["pgrep", "-f", r"[p]ixal3d|[r]etopo_repaint|[f]inish_props|[b]lender_split_props|[b]lender.*--background|[s]kintokens"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.returncode == 0
+
+
+def _is_acemusic_busy() -> bool:
+    if has_active_jobs_for_workflows(_WATCHED_SERVICES["acemusic"]["workflows"]):
+        return True
+    if not Path(ACEMUSIC_BIN).is_file():
+        return False
+    try:
+        proc = subprocess.run([ACEMUSIC_BIN, "ps", "--json"], capture_output=True, text=True, timeout=3, check=False)
+        if proc.returncode == 0 and proc.stdout.strip().startswith("{"):
+            info = json.loads(proc.stdout)
+            if info.get("busy") or (info.get("generating") or []):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def _is_watched_service_busy(service: str) -> bool:
+    if service == "assetfurnace":
+        return _is_assetfurnace_busy()
+    if service == "acemusic":
+        return _is_acemusic_busy()
+    return False
+
+
+def _stop_watched_service(service: str) -> dict[str, Any]:
+    if service == "assetfurnace":
+        return stop_assetfurnace()
+    if service == "acemusic":
+        return stop_music()
+    return {"ok": False, "stopped": False}
+
+
+def run_idle_watchdog_sweep(now: float | None = None, timeout_sec: int | None = None) -> dict[str, Any]:
+    """Evaluate AssetFurnace (:8777) and ACE Music (:23765) and stop only genuinely idle services."""
+    timeout = STUDIO_IDLE_TIMEOUT_SEC if timeout_sec is None else max(0, int(timeout_sec))
+    ts = time.monotonic() if now is None else float(now)
+    result: dict[str, Any] = {
+        "idle_timeout_sec": timeout,
+        "enabled": timeout > 0,
+        "checked": [],
+        "seeded": [],
+        "busy": [],
+        "stopped": [],
+    }
+    if timeout <= 0:
+        return result
+
+    for service, meta in _WATCHED_SERVICES.items():
+        result["checked"].append(service)
+        if not _is_watched_service_running(service):
+            with _STUDIO_WATCHDOG_LOCK:
+                _WATCHED_LAST_ACTIVE.pop(service, None)
+            continue
+
+        with _STUDIO_WATCHDOG_LOCK:
+            last_active = _WATCHED_LAST_ACTIVE.get(service)
+            if last_active is None:
+                # Seed full window for externally launched services.
+                _WATCHED_LAST_ACTIVE[service] = ts
+                result["seeded"].append(service)
+                continue
+
+        if _is_watched_service_busy(service):
+            with _STUDIO_WATCHDOG_LOCK:
+                _WATCHED_LAST_ACTIVE[service] = ts
+            result["busy"].append(service)
+            continue
+
+        idle_s = max(0.0, ts - last_active)
+        if idle_s >= timeout:
+            _stop_watched_service(service)
+            with _STUDIO_WATCHDOG_LOCK:
+                _WATCHED_LAST_ACTIVE.pop(service, None)
+            print(f"[watchdog] Auto-stopped {meta['label']} after {int(idle_s)}s idle", flush=True)
+            result["stopped"].append({"service": service, "idle_sec": int(idle_s)})
+    return result
+
+
+def get_watchdog_telemetry(now: float | None = None) -> dict[str, Any]:
+    """Return lightweight idle-watchdog state for /diagnostics/dock."""
+    timeout = STUDIO_IDLE_TIMEOUT_SEC
+    ts = time.monotonic() if now is None else float(now)
+    services_out: dict[str, Any] = {}
+    for service, meta in _WATCHED_SERVICES.items():
+        running = _is_watched_service_running(service)
+        if not running:
+            with _STUDIO_WATCHDOG_LOCK:
+                _WATCHED_LAST_ACTIVE.pop(service, None)
+            services_out[service] = {
+                "port": meta["port"],
+                "running": False,
+                "idle_sec": None,
+                "auto_stop_in_sec": None,
+            }
+            continue
+        with _STUDIO_WATCHDOG_LOCK:
+            last_active = _WATCHED_LAST_ACTIVE.get(service)
+            if last_active is None:
+                last_active = ts
+                _WATCHED_LAST_ACTIVE[service] = ts
+        idle_sec = max(0, int(ts - last_active))
+        remaining = max(0, int(timeout - idle_sec)) if timeout > 0 else None
+        services_out[service] = {
+            "port": meta["port"],
+            "running": True,
+            "idle_sec": idle_sec,
+            "auto_stop_in_sec": remaining,
+        }
+    return {
+        "idle_timeout_sec": timeout,
+        "enabled": timeout > 0,
+        "poll_interval_sec": int(STUDIO_WATCHDOG_POLL_SEC),
+        "services": services_out,
+    }
+
+
+def _studio_idle_watchdog_loop() -> None:
+    while not _STUDIO_WATCHDOG_STOP.wait(STUDIO_WATCHDOG_POLL_SEC):
+        try:
+            run_idle_watchdog_sweep()
+        except Exception as exc:
+            print(f"[watchdog] error: {exc}", flush=True)
+
+
+def start_studio_idle_watchdog() -> None:
+    global _STUDIO_WATCHDOG_THREAD
+    if STUDIO_IDLE_TIMEOUT_SEC <= 0:
+        return
+    if _STUDIO_WATCHDOG_THREAD and _STUDIO_WATCHDOG_THREAD.is_alive():
+        return
+    _STUDIO_WATCHDOG_STOP.clear()
+    now = time.monotonic()
+    for service in _WATCHED_SERVICES:
+        if _is_watched_service_running(service):
+            touch_service_activity(service, now=now)
+    _STUDIO_WATCHDOG_THREAD = threading.Thread(
+        target=_studio_idle_watchdog_loop,
+        name="studio-idle-watchdog",
+        daemon=True,
+    )
+    _STUDIO_WATCHDOG_THREAD.start()
+
+
+def stop_studio_idle_watchdog() -> None:
+    _STUDIO_WATCHDOG_STOP.set()
+
+
 def launch_assetfurnace_ui() -> dict[str, Any]:
     if not AF_MODELS_HOME.exists():
         raise RuntimeError("/mnt/ai_vault/models is not mounted")
     _run_allowlisted([STUDIO_BIN, "3d"], timeout=60)
+    touch_service_activity("assetfurnace")
     return get_assetfurnace_status()
 
 
@@ -565,6 +818,7 @@ def launch_music_ui() -> dict[str, Any]:
     if not ACEMUSIC_MODELS_HOME.exists():
         raise RuntimeError("/mnt/ai_vault/models/ACE-Music-V1-Flash is not mounted")
     _run_allowlisted([STUDIO_BIN, "music"], timeout=120)
+    touch_service_activity("acemusic")
     return get_music_status()
 
 
@@ -1088,6 +1342,7 @@ def run_stem_separation(song_path: str, fmt: str = "flac") -> dict[str, Any]:
         stop_comfyui()
     if not get_music_status()["online"]:
         launch_music_ui()
+    touch_service_activity("acemusic")
     MUSIC_STEMS_DIR.mkdir(parents=True, exist_ok=True)
     safe = sanitize_slug(song.stem)
     ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -1149,6 +1404,7 @@ def generate_music_track(
     status = get_music_status()
     if not status["online"]:
         launch_music_ui()
+    touch_service_activity("acemusic")
 
     slug = sanitize_slug(track_name) or "noirshot-track"
     date_tag = dt.datetime.now().strftime("%b%d%y").lower()
@@ -1406,6 +1662,7 @@ def run_assetfurnace_3d(
     models_out: list[str] = []
 
     studio_free()
+    touch_service_activity("assetfurnace")
     try:
         # 1. Pixal3D Mesh Generation
         stem = sanitize_slug(front_path.stem or "asset")
@@ -1551,18 +1808,82 @@ ALLOWED_IMAGE_ROOT = Path("/mnt/ai_data/outputs/images")
 IMAGES_GENERATED_DIR = ALLOWED_IMAGE_ROOT / "generated"
 IMAGES_EDITS_DIR = ALLOWED_IMAGE_ROOT / "edits"
 IMAGES_EDITS_INPUTS_DIR = IMAGES_EDITS_DIR / "_inputs"
-IMAGES_DATASETS_DIR = ALLOWED_IMAGE_ROOT / "datasets"
+
+TRAINING_ROOT = Path("/mnt/ai_vault/training")
+TRAINER_ENVS_DIR = TRAINING_ROOT / "envs"
+UNSLOTH_VENV = TRAINER_ENVS_DIR / "unsloth"
+UNSLOTH_ENV_DIR = UNSLOTH_VENV  # backwards-compatible alias
+QWEN_TTS_FT_VENV = TRAINER_ENVS_DIR / "qwen3-tts-ft"
+ACESTEP_TRAIN_VENV = TRAINER_ENVS_DIR / "acestep-train"
+TRAINER_BASE_WEIGHTS_DIR = TRAINING_ROOT / "base_weights"
+TRAINER_DATASETS_DIR = TRAINING_ROOT / "datasets"
+TRAINER_CHECKPOINTS_DIR = TRAINING_ROOT / "checkpoints"
+TRAINER_CACHE_DIR = TRAINING_ROOT / "cache"
+IMAGES_DATASETS_DIR = TRAINER_DATASETS_DIR / "images"
+
+TRAINERS: dict[str, dict[str, Any]] = {
+    "unsloth": {
+        "id": "unsloth",
+        "phase": "Phase 1",
+        "workload": "Image & LLM",
+        "label": "Unsloth Studio (FLUX 3 Klein Base)",
+        "venv": UNSLOTH_VENV,
+        "port": 8888,
+        "datasets_dir": TRAINER_DATASETS_DIR / "images",
+        "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "images",
+        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "flux3-image-klein-base-bf16.safetensors",
+        "parked": False,
+    },
+    "qwen3-tts-ft": {
+        "id": "qwen3-tts-ft",
+        "phase": "Phase 2 (Optional)",
+        "workload": "Voice",
+        "label": "Qwen3-TTS Fine-Tune (12Hz-1.7B-Base)",
+        "venv": QWEN_TTS_FT_VENV,
+        "port": None,
+        "datasets_dir": TRAINER_DATASETS_DIR / "voice",
+        "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "voice",
+        "base_weights_path": Path("/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base"),
+        "parked": True,
+    },
+    "acestep-train": {
+        "id": "acestep-train",
+        "phase": "Phase 3 (Optional)",
+        "workload": "Music",
+        "label": "ACE-Step 1.5 Trainer (2B / XL 4B)",
+        "venv": ACESTEP_TRAIN_VENV,
+        "port": None,
+        "datasets_dir": TRAINER_DATASETS_DIR / "music",
+        "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "music",
+        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "acestep-v1.5",
+        "parked": True,
+    },
+}
+
 COMFY_LORAS_DIR = Path("/mnt/ai_vault/models/ComfyUI/loras")
 FLUX3_EDIT_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_edit_api.json")
 FLUX3_T2I_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_t2i_api.json")
-UNSLOTH_ENV_DIR = Path("/mnt/ai_data/environments/unsloth")
 TRAINER_PORT = 8888
 _DATASET_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 
 
 def _ensure_image_dirs() -> None:
-    for d in (IMAGES_GENERATED_DIR, IMAGES_EDITS_DIR, IMAGES_EDITS_INPUTS_DIR, IMAGES_DATASETS_DIR):
+    for d in (IMAGES_GENERATED_DIR, IMAGES_EDITS_DIR, IMAGES_EDITS_INPUTS_DIR):
         d.mkdir(parents=True, exist_ok=True)
+    if TRAINING_ROOT.parent.exists():
+        for d in (
+            TRAINER_ENVS_DIR,
+            TRAINER_BASE_WEIGHTS_DIR,
+            TRAINER_DATASETS_DIR / "images",
+            TRAINER_DATASETS_DIR / "voice",
+            TRAINER_DATASETS_DIR / "music",
+            TRAINER_CHECKPOINTS_DIR / "images",
+            TRAINER_CHECKPOINTS_DIR / "voice",
+            TRAINER_CHECKPOINTS_DIR / "music",
+            TRAINER_CACHE_DIR / "hf",
+            TRAINER_CACHE_DIR / "uv",
+        ):
+            d.mkdir(parents=True, exist_ok=True)
 
 
 def _safe_dataset_name(name: str) -> str:
@@ -1623,8 +1944,10 @@ def list_image_loras() -> list[dict[str, Any]]:
 
 
 def list_datasets() -> list[dict[str, Any]]:
-    """List LoRA training datasets under /mnt/ai_data/outputs/images/datasets/."""
+    """List LoRA training datasets under /mnt/ai_vault/training/datasets/images/."""
     _ensure_image_dirs()
+    if not IMAGES_DATASETS_DIR.is_dir():
+        return []
     out: list[dict[str, Any]] = []
     for d in sorted(IMAGES_DATASETS_DIR.iterdir(), key=lambda x: x.name.lower()):
         if not d.is_dir() or d.is_symlink():
@@ -1646,7 +1969,7 @@ def list_datasets() -> list[dict[str, Any]]:
 
 
 def create_dataset(name: str) -> dict[str, Any]:
-    """Create a new dataset folder inside /mnt/ai_data/outputs/images/datasets/."""
+    """Create a new dataset folder inside /mnt/ai_vault/training/datasets/images/."""
     _ensure_image_dirs()
     safe = _safe_dataset_name(name)
     target = _resolve_under_root(IMAGES_DATASETS_DIR / safe, IMAGES_DATASETS_DIR)
@@ -1716,37 +2039,101 @@ def save_dataset_caption(name: str, filename: str, caption: str) -> dict[str, An
 
 
 def get_trainer_status() -> dict[str, Any]:
-    """Report Unsloth Studio installation and :8888 runtime status."""
-    installed = UNSLOTH_ENV_DIR.is_dir()
+    """Report all 3 registered local trainers under /mnt/ai_vault/training/ (Unsloth keys top-level for compat)."""
+    installed = UNSLOTH_VENV.is_dir()
     online = False
     try:
         with _af_socket.create_connection(("127.0.0.1", TRAINER_PORT), timeout=0.15):
             online = True
     except OSError:
         online = False
+
+    registry_out: dict[str, dict[str, Any]] = {}
+    for tid, meta in TRAINERS.items():
+        t_venv = Path(meta["venv"])
+        t_installed = t_venv.is_dir()
+        t_port = meta.get("port")
+        t_online = online if tid == "unsloth" else False
+        t_state = "online" if t_online else ("ready" if t_installed else ("parked" if meta.get("parked") else "not_installed"))
+        registry_out[tid] = {
+            "id": tid,
+            "phase": meta["phase"],
+            "workload": meta["workload"],
+            "label": meta["label"],
+            "venv": str(t_venv),
+            "port": t_port,
+            "installed": t_installed,
+            "online": t_online,
+            "parked": bool(meta.get("parked")),
+            "status": t_state,
+            "datasets_dir": str(meta["datasets_dir"]),
+            "checkpoints_dir": str(meta["checkpoints_dir"]),
+            "base_weights_path": str(meta["base_weights_path"]),
+            "base_weights_present": Path(meta["base_weights_path"]).exists(),
+        }
+
     return {
         "installed": installed,
         "online": online,
         "port": TRAINER_PORT,
         "url": f"http://127.0.0.1:{TRAINER_PORT}/",
-        "env_dir": str(UNSLOTH_ENV_DIR),
+        "training_root": str(TRAINING_ROOT),
+        "envs_dir": str(TRAINER_ENVS_DIR),
+        "env_dir": str(UNSLOTH_VENV),
+        "base_weights_dir": str(TRAINER_BASE_WEIGHTS_DIR),
+        "datasets_dir": str(TRAINER_DATASETS_DIR),
+        "image_datasets_dir": str(IMAGES_DATASETS_DIR),
+        "checkpoints_dir": str(TRAINER_CHECKPOINTS_DIR),
+        "cache_dir": str(TRAINER_CACHE_DIR),
+        "vault_mounted": TRAINING_ROOT.parent.exists(),
+        "trainers": registry_out,
         "note": (
-            "Ready to launch on :8888." if installed
-            else "Unsloth Studio not installed yet"
+            f"Ready to launch on :8888 ({UNSLOTH_VENV})." if installed
+            else f"Unsloth Studio not installed yet (expected at {UNSLOTH_VENV})"
         ),
     }
 
 
+def _trainer_env() -> dict[str, str]:
+    """Pin trainer caches, weights, datasets, and checkpoints onto /mnt/ai_vault/training/ (off / and /mnt/ai_data)."""
+    env = os.environ.copy()
+    hf_home = TRAINER_CACHE_DIR / "hf"
+    uv_cache = TRAINER_CACHE_DIR / "uv"
+    for d in (
+        TRAINER_ENVS_DIR,
+        TRAINER_BASE_WEIGHTS_DIR,
+        TRAINER_DATASETS_DIR / "images",
+        TRAINER_DATASETS_DIR / "voice",
+        TRAINER_DATASETS_DIR / "music",
+        TRAINER_CHECKPOINTS_DIR / "images",
+        TRAINER_CHECKPOINTS_DIR / "voice",
+        TRAINER_CHECKPOINTS_DIR / "music",
+        hf_home,
+        uv_cache,
+    ):
+        d.mkdir(parents=True, exist_ok=True)
+    env["TRAINING_ROOT"] = str(TRAINING_ROOT)
+    env["TRAINER_BASE_WEIGHTS_DIR"] = str(TRAINER_BASE_WEIGHTS_DIR)
+    env["TRAINER_DATASETS_DIR"] = str(TRAINER_DATASETS_DIR)
+    env["TRAINER_CHECKPOINTS_DIR"] = str(TRAINER_CHECKPOINTS_DIR)
+    env["HF_HOME"] = str(hf_home)
+    env["UV_CACHE_DIR"] = str(uv_cache)
+    return env
+
+
 def launch_trainer() -> dict[str, Any]:
-    """Free GPU VRAM and start Unsloth Studio on :8888 if installed."""
-    if not UNSLOTH_ENV_DIR.is_dir():
-        raise FileNotFoundError("Unsloth Studio not installed yet")
-    launcher = UNSLOTH_ENV_DIR / "launch.sh"
+    """Free GPU VRAM and start Unsloth Studio on :8888 if installed under /mnt/ai_vault/training/envs/unsloth."""
+    if not TRAINING_ROOT.parent.exists():
+        raise RuntimeError("/mnt/ai_vault is not mounted")
+    if not UNSLOTH_VENV.is_dir():
+        raise FileNotFoundError(f"Unsloth Studio not installed yet (expected at {UNSLOTH_VENV})")
+    launcher = UNSLOTH_VENV / "launch.sh"
     if not launcher.is_file():
-        raise FileNotFoundError("Unsloth Studio launcher not found")
+        raise FileNotFoundError(f"Unsloth Studio launcher not found: {launcher}")
     studio_free()
     subprocess.Popen(
         ["bash", str(launcher)],
+        env=_trainer_env(),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         start_new_session=True,
@@ -1757,9 +2144,9 @@ def launch_trainer() -> dict[str, Any]:
 
 def stop_trainer() -> dict[str, Any]:
     """Stop Unsloth Studio (:8888) if installed/running."""
-    if not UNSLOTH_ENV_DIR.is_dir():
-        raise FileNotFoundError("Unsloth Studio not installed yet")
-    subprocess.run(["pkill", "-TERM", "-f", "/mnt/ai_data/environments/unsloth"], check=False)
+    if not UNSLOTH_VENV.is_dir():
+        raise FileNotFoundError(f"Unsloth Studio not installed yet (expected at {UNSLOTH_VENV})")
+    subprocess.run(["pkill", "-TERM", "-f", str(UNSLOTH_VENV)], check=False)
     time.sleep(0.5)
     return get_trainer_status()
 
@@ -2076,14 +2463,19 @@ def list_image_library(limit: int = 30) -> list[dict[str, Any]]:
 
 
 def resolve_image_file(rel_path: str) -> Path:
-    """Resolve an image path strictly inside /mnt/ai_data/outputs/images/ (blocks traversal/outside paths)."""
+    """Resolve datasets/* strictly under /mnt/ai_vault/training/datasets/images/ and other images under outputs/images/."""
     raw = (rel_path or "").strip()
     if not raw or "\x00" in raw or ".." in Path(raw).parts:
         raise PermissionError("Invalid image path")
     p = Path(raw)
     if p.is_absolute():
         raise PermissionError("Absolute paths are not permitted")
-    target = _resolve_under_root(ALLOWED_IMAGE_ROOT / p, ALLOWED_IMAGE_ROOT)
+    parts = p.parts
+    if parts and parts[0] == "datasets":
+        sub = Path(*parts[1:]) if len(parts) > 1 else Path("")
+        target = _resolve_under_root(IMAGES_DATASETS_DIR / sub, IMAGES_DATASETS_DIR)
+    else:
+        target = _resolve_under_root(ALLOWED_IMAGE_ROOT / p, ALLOWED_IMAGE_ROOT)
     if not target.is_file() or target.suffix.lower() not in _DATASET_IMG_EXTS:
         raise FileNotFoundError("Image file not found")
     return target

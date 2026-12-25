@@ -19,14 +19,28 @@
       </div>
 
       <nav class="nav-list" aria-label="Main Navigation">
+        <div class="nav-group-lbl">Create</div>
+        <button class="nav-btn active" data-tab="image" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          <span>Image</span>
+        </button>
+        <button class="nav-btn" data-tab="voice" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <span>Voice</span>
+        </button>
+        <button class="nav-btn" data-tab="3d" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 2l9 5v10l-9 5-9-5V7l9-5z"/><path d="M12 22V12"/><path d="M21 7l-9 5-9-5"/></svg>
+          <span>3D</span>
+        </button>
+        <button class="nav-btn" data-tab="music" type="button">
+          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
+          <span>Music</span>
+        </button>
+
         <div class="nav-group-lbl">Workspace</div>
-        <button class="nav-btn active" data-tab="deck" type="button">
+        <button class="nav-btn" data-tab="deck" type="button">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
           <span>Home &amp; Jobs</span>
-        </button>
-        <button class="nav-btn" data-tab="launch" type="button">
-          <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3l2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4z"/></svg>
-          <span>Create Studio</span>
         </button>
         <button class="nav-btn" data-tab="ai" type="button">
           <svg class="nav-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
@@ -76,6 +90,10 @@
           <span class="pill" id="p-temp">TEMP --°C</span>
         </div>
         <div class="hud-actions">
+          <div class="hdr-mode-toggle" id="studio-profile-bar" role="group" aria-label="Quality Mode" title="Balanced — Daily efficiency defaults across Image, Voice/Dub, 3D, and Music">
+            <button class="prof-btn prof-balanced active" data-profile="balanced" type="button">Balanced</button>
+            <button class="prof-btn prof-performance" data-profile="performance" type="button">Performance</button>
+          </div>
           <select id="theme-select" class="theme-select" title="Switch Visual Theme">
             <option value="extreme-dark">Extreme Dark</option>
             <option value="obsidian" selected>NOIRSHOT Dark</option>
@@ -94,7 +112,7 @@
       </header>
 
       <main class="content">
-        <section class="panel active" id="tab-deck">
+        <section class="panel" id="tab-deck">
           <div class="home-hero">
             <div>
               <div class="hero-greet" id="home-greeting">Welcome back, <span class="accent-name">Vignes</span></div>
@@ -173,71 +191,8 @@
           </div>
         </section>
 
-        <section class="panel" id="tab-launch">
-          <div class="sec-head">
-            <div>
-              <h2>CREATE STUDIO</h2>
-              <div class="muted" style="margin-top:3px">Pick what you want to create below. Every job runs one GPU model at a time and frees VRAM automatically.</div>
-            </div>
-          </div>
-
-          <div class="profile-bar" id="studio-profile-bar" role="group" aria-label="Studio Performance Profile">
-            <div class="profile-bar-label">
-              <strong>STUDIO MODE</strong>
-              <span class="muted" id="profile-summary">Balanced — Best overall speed, quality, and disk efficiency · 48 kHz BF16 Flow B</span>
-            </div>
-            <div class="profile-pills">
-              <button class="prof-btn prof-speed" data-profile="speed" type="button">
-                <span>⚡ Speed</span>
-                <small>Fastest · Smallest Files</small>
-              </button>
-              <button class="prof-btn prof-balanced active" data-profile="balanced" type="button">
-                <span>⚖ Balanced</span>
-                <small>Daily Efficiency (Default)</small>
-              </button>
-              <button class="prof-btn prof-performance" data-profile="performance" type="button">
-                <span>✦ Performance</span>
-                <small>Max Detail · Higher Time</small>
-              </button>
-            </div>
-          </div>
-
-          <div class="gen-tabs" role="tablist" aria-label="Creation Tools">
-            <button class="gen-tab active" data-gen="voice" type="button">
-              <span class="gen-tab-title">Voice</span>
-              <span class="gen-tab-sub">Script → Qwen3-TTS</span>
-            </button>
-            <button class="gen-tab" data-gen="image" type="button">
-              <span class="gen-tab-title">Image Studio</span>
-              <span class="gen-tab-sub">LoRA · FLUX 3 Klein</span>
-            </button>
-            <button class="gen-tab" data-gen="dub" type="button">
-              <span class="gen-tab-title">Tamil → English Dub</span>
-              <span class="gen-tab-sub">Subtitles + English Voice</span>
-            </button>
-            <button class="gen-tab" data-gen="3d" type="button">
-              <span class="gen-tab-title">3D Models</span>
-              <span class="gen-tab-sub">Image → .GLB</span>
-            </button>
-            <button class="gen-tab" data-gen="music" type="button">
-              <span class="gen-tab-title">Music &amp; Riffs</span>
-              <span class="gen-tab-sub">Prompt → 48 kHz .FLAC</span>
-            </button>
-          </div>
-
-          <div class="gen-pane active" id="gen-pane-voice">
-            <div class="card">
-              <div class="card-title">Voice (Qwen3-TTS · -14 LUFS)</div>
-              <div class="gen-hint">Type narration lines to generate cloned voice clips (.wav) plus a loudness-normalized master (-14 LUFS). For images, use the dedicated <strong>Image Studio</strong> tab.</div>
-              <label>Folder Name<input id="wa-slug" value="noirshot-cut" /></label>
-              <label>Voice Script (1 clip per line)<textarea id="wa-script" rows="6" placeholder="Welcome back to NOIRSHOT."></textarea></label>
-              <label class="chk"><input type="checkbox" id="wa-appr" checked /> Confirm Before Running</label>
-              <button class="btn primary full" id="btn-submit-a" type="button">Generate Voice Clips</button>
-              <div class="status-msg" id="wa-msg"></div>
-            </div>
-          </div>
-
-          <div class="gen-pane" id="gen-pane-image">
+        <section class="panel active" id="tab-image">
+          <div class="gen-pane active" id="gen-pane-image">
             <div class="card" style="margin-bottom:12px">
               <div class="sec-head" style="margin-bottom:6px;flex-wrap:wrap;gap:8px">
                 <div class="row-inline" style="gap:8px;align-items:center;flex-wrap:wrap">
@@ -266,7 +221,7 @@
                   <button class="btn primary" id="btn-trainer-launch" type="button" disabled title="Unsloth Studio not installed yet">Launch Trainer (:8888)</button>
                 </div>
               </div>
-              <div class="gen-hint">Train on FLUX 3 Klein Base (BF16/NF4) in isolated Unsloth Studio when ready; avoid training on Gemini outputs.</div>
+              <div class="gen-hint">Train on FLUX 3 Klein Base (BF16/NF4) in isolated Unsloth Studio when ready; avoid training on Gemini outputs. Canonical vault layout: <code>/mnt/ai_vault/training/{envs/{unsloth,qwen3-tts-ft,acestep-train}, base_weights, datasets/{images,voice,music}, checkpoints/{images,voice,music}, cache/{hf,uv}}</code>.</div>
               <div class="grid-3" style="margin-top:8px">
                 <div>
                   <label class="lbl">Active Dataset</label>
@@ -406,6 +361,25 @@
               </div>
             </div>
           </div>
+        </section>
+
+        <section class="panel" id="tab-voice">
+          <div class="voice-sub-switch" role="tablist" aria-label="Voice Workflows">
+            <button class="voice-sub-btn active" data-voice-sub="voice" type="button">Voiceover (Qwen3-TTS)</button>
+            <button class="voice-sub-btn" data-voice-sub="dub" type="button">Tamil → English Dub</button>
+          </div>
+
+          <div class="gen-pane active" id="gen-pane-voice">
+            <div class="card">
+              <div class="card-title">Voice (Qwen3-TTS · -14 LUFS)</div>
+              <div class="gen-hint">Type narration lines to generate cloned voice clips (.wav) plus a loudness-normalized master (-14 LUFS). For images, use the dedicated <strong>Image</strong> sidebar tab.</div>
+              <label>Folder Name<input id="wa-slug" value="noirshot-cut" /></label>
+              <label>Voice Script (1 clip per line)<textarea id="wa-script" rows="6" placeholder="Welcome back to NOIRSHOT."></textarea></label>
+              <label class="chk"><input type="checkbox" id="wa-appr" checked /> Confirm Before Running</label>
+              <button class="btn primary full" id="btn-submit-a" type="button">Generate Voice Clips</button>
+              <div class="status-msg" id="wa-msg"></div>
+            </div>
+          </div>
 
           <div class="gen-pane" id="gen-pane-dub">
             <div class="card">
@@ -425,10 +399,10 @@
               <div class="status-msg" id="wb-msg"></div>
             </div>
           </div>
+        </section>
 
-          
-
-          <div class="gen-pane" id="gen-pane-3d">
+        <section class="panel" id="tab-3d">
+          <div class="gen-pane active" id="gen-pane-3d">
             <div class="card">
             <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
               <div class="card-title" style="margin:0">3D Model Creator (.GLB Export)</div>
@@ -542,8 +516,10 @@
             </div>
           </div>
           </div>
+        </section>
 
-          <div class="gen-pane" id="gen-pane-music">
+        <section class="panel" id="tab-music">
+          <div class="gen-pane active" id="gen-pane-music">
             <datalist id="music-library-paths"></datalist>
             <datalist id="music-reference-paths"></datalist>
 
@@ -927,7 +903,7 @@
             <div class="grid-3">
               <div class="guide-step">
                 <div class="guide-num">1. PICK &amp; QUEUE</div>
-                <div class="muted">Open <strong>02 // Create Studio</strong>, pick one of the 3 tabs, and switch models—recommended Size, Steps, and Guidance fill in automatically.</div>
+                <div class="muted">Click <strong>Image</strong>, <strong>Voice</strong>, <strong>3D</strong>, or <strong>Music</strong> directly in the left sidebar. Switch <strong>Balanced</strong> / <strong>Performance</strong> in the top bar anytime.</div>
               </div>
               <div class="guide-step">
                 <div class="guide-num">2. APPROVE &amp; RUN</div>
@@ -945,9 +921,9 @@
               <div class="card-title">1. VOICE &amp; IMAGE STUDIO</div>
               <ul class="guide-list">
                 <li><strong>Voice (1 line = 1 audio clip):</strong> Each line becomes a separate <code>.wav</code> file plus one loudness-normalized master (<code>-14 LUFS</code>) ready for Kdenlive.</li>
-                <li><strong>Image Studio — LoRA &amp; Datasets (Primary):</strong> Organize training images + paired <code>.txt</code> captions (10–50 recommended) for Unsloth Studio training on FLUX 3 Klein Base.</li>
-                <li><strong>Image Studio — FLUX 3 Image Klein (ComfyUI :8188):</strong> Runs Distilled INT8 (<code>16 steps</code>, CFG <code>1.0</code>, <code>euler/simple</code>) with the optional <code>w4a8</code> prompt upsampler and trained LoRAs.</li>
-                <li><strong>15-min Auto-Idle:</strong> ComfyUI stays warm between batches/edits and stops automatically after 15 minutes of inactivity.</li>
+                <li><strong>Image — LoRA &amp; Datasets (Primary):</strong> Organize training images + paired <code>.txt</code> captions (10–50 recommended) under <code>/mnt/ai_vault/training/datasets/images/</code> for Unsloth Studio training on FLUX 3 Klein Base.</li>
+                <li><strong>Image — FLUX 3 Image Klein (ComfyUI :8188):</strong> Runs Distilled INT8 (<code>16 steps</code>, CFG <code>1.0</code>, <code>euler/simple</code>) with the optional <code>w4a8</code> prompt upsampler and trained LoRAs.</li>
+                <li><strong>15-min Auto-Idle Watchdogs:</strong> ComfyUI (<code>:8188</code>), AssetFurnace (<code>:8777</code>), and legacy ACE Music (<code>:23765</code>) stay warm between runs and stop automatically after 15 minutes of inactivity.</li>
               </ul>
             </div>
 
@@ -975,29 +951,22 @@
 
           
           <div class="card" id="guide-profiles-card">
-            <div class="card-title">STUDIO MODES: SPEED vs BALANCED vs PERFORMANCE</div>
+            <div class="card-title">QUALITY MODES: BALANCED vs PERFORMANCE</div>
             <table>
-              <tr><th>Mode</th><th>Best For</th><th>Images</th><th>3D Models</th><th>Local Chat</th></tr>
+              <tr><th>Mode</th><th>Best For</th><th>Images</th><th>3D Models</th><th>Voice / Dub</th></tr>
               <tr>
-                <td><strong style="color:#34d399">⚡ Speed</strong></td>
-                <td>Fast drafts, prompt testing, smallest disk footprint</td>
-                <td>FLUX 3 Klein · 1024px · 16 steps</td>
-                <td>1024 res · 5k faces · 512px tex · Fast</td>
-                <td>Idle (No Local LLM)</td>
-              </tr>
-              <tr>
-                <td><strong style="color:#60a5fa">⚖ Balanced</strong></td>
-                <td>Everyday YouTube/Shorts production (recommended)</td>
-                <td>FLUX 3 Klein · 1024px · 16 steps</td>
+                <td><strong style="color:#60a5fa">Balanced (Default)</strong></td>
+                <td>Everyday YouTube/Shorts production &amp; fast turnaround</td>
+                <td>FLUX 3 Klein · 1024px · Upsampler ON</td>
                 <td>1024 res · 20k faces · 1024px tex · Auto</td>
-                <td>Idle (No Local LLM)</td>
+                <td>Qwen3-TTS + Full English Dub</td>
               </tr>
               <tr>
-                <td><strong style="color:#c084fc">✦ Performance</strong></td>
-                <td>Hero thumbnails, showcase 3D assets, LoRA restyles</td>
-                <td>FLUX 3 Klein · 1280×720 / 1024px · Upsampler ON</td>
+                <td><strong style="color:#c084fc">Performance</strong></td>
+                <td>Hero thumbnails, showcase 3D assets, max detail</td>
+                <td>FLUX 3 Klein · 1280×720 · Upsampler ON</td>
                 <td>1536 res · 50k faces · 2048px tex · Rebuild</td>
-                <td>Idle (No Local LLM)</td>
+                <td>Qwen3-TTS + Full English Dub</td>
               </tr>
             </table>
           </div>

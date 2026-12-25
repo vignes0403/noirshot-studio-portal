@@ -12,29 +12,50 @@ const liveHist = [];
 let cachedCat = null;
 let selectedJobId = null;
 
-// Navigation
+// Navigation (direct sidebar tabs + localStorage persistence)
+function activateMainTab(rawTab) {
+  let tab = (rawTab || "image").trim();
+  if (tab === "launch" || tab === "create") tab = "image";
+  const btn = document.querySelector(`.nav-btn[data-tab="${tab}"]`);
+  const panel = document.getElementById(`tab-${tab}`);
+  if (!btn || !panel) {
+    tab = "image";
+  }
+  const targetBtn = document.querySelector(`.nav-btn[data-tab="${tab}"]`);
+  const targetPanel = document.getElementById(`tab-${tab}`);
+  if (!targetBtn || !targetPanel) return;
+
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b === targetBtn));
+  document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p === targetPanel));
+  try { localStorage.setItem("noirshot_active_tab", tab); } catch (_) {}
+
+  if (tab === "image" && typeof refreshImageStudio === "function") refreshImageStudio();
+  if (tab === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
+  if (tab === "music") {
+    if (typeof refreshComfyStatus === "function") refreshComfyStatus();
+    if (typeof refreshComfyWorkflows === "function") refreshComfyWorkflows();
+    if (typeof refreshMusicReferences === "function") refreshMusicReferences();
+    if (typeof refreshMusicStatus === "function") refreshMusicStatus();
+  }
+  if (tab === "deck") {
+    if (typeof loadJobs === "function") loadJobs();
+    if (typeof loadLatestOutputs === "function") loadLatestOutputs();
+  }
+  if (tab === "radar") {
+    $("btn-refresh-ov")?.onclick?.();
+  }
+  if (tab === "catalog") {
+    if (!cachedCat) loadCatalog(false);
+    if (typeof cachedHandoffPrompt !== "undefined" && !cachedHandoffPrompt) $("btn-load-state")?.onclick?.();
+  }
+  if (tab === "vault") {
+    $("btn-refresh-usage")?.onclick?.();
+  }
+}
+window.activateMainTab = activateMainTab;
+
 document.querySelectorAll(".nav-btn").forEach((btn) => {
-  btn.onclick = () => {
-    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-    document.querySelectorAll(".panel").forEach((p) => p.classList.remove("active"));
-    btn.classList.add("active");
-    $(`tab-${btn.dataset.tab}`).classList.add("active");
-    const tab = btn.dataset.tab;
-    if (tab === "deck") {
-      if (typeof loadJobs === "function") loadJobs();
-      if (typeof loadLatestOutputs === "function") loadLatestOutputs();
-    }
-    if (tab === "radar") {
-      $("btn-refresh-ov")?.onclick?.();
-    }
-    if (tab === "catalog") {
-      if (!cachedCat) loadCatalog(false);
-      if (typeof cachedHandoffPrompt !== "undefined" && !cachedHandoffPrompt) $("btn-load-state")?.onclick?.();
-    }
-    if (tab === "vault") {
-      $("btn-refresh-usage")?.onclick?.();
-    }
-  };
+  btn.onclick = () => activateMainTab(btn.dataset.tab);
 });
 
 // SVG Gauge helper
@@ -1248,7 +1269,7 @@ if ($("btn-submit-d")) {
 }
 
 
-// === CREATE STUDIO SUB-TABS ===
+// === VOICE INLINE SUB-SWITCHER (VOICEOVER / TAMIL DUB) ===
 function friendlyWorkflow(wf) {
   const map = {
     script_to_assets: "Voice (TTS)",
@@ -1263,34 +1284,28 @@ function friendlyWorkflow(wf) {
   return map[wf] || wf || "Job";
 }
 
-(() => {
-  const tabs = Array.from(document.querySelectorAll(".gen-tab"));
-  const panes = Array.from(document.querySelectorAll(".gen-pane"));
-  if (!tabs.length || !panes.length) return;
-
-  function activateGenTab(key) {
-    const target = document.getElementById(`gen-pane-${key}`);
-    if (!target) return;
-    tabs.forEach((b) => b.classList.toggle("active", b.dataset.gen === key));
-    panes.forEach((p) => p.classList.toggle("active", p.id === `gen-pane-${key}`));
-    try { localStorage.setItem("noirshot_create_subtab", key); } catch (_) {}
-    if (key === "image" && typeof refreshImageStudio === "function") refreshImageStudio();
-    if (key === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
-    if (key === "music") {
-      if (typeof refreshComfyStatus === "function") refreshComfyStatus();
-      if (typeof refreshComfyWorkflows === "function") refreshComfyWorkflows();
-      if (typeof refreshMusicReferences === "function") refreshMusicReferences();
-      if (typeof refreshMusicStatus === "function") refreshMusicStatus();
-    }
-  }
-
-  tabs.forEach((btn) => {
-    btn.addEventListener("click", () => activateGenTab(btn.dataset.gen));
+function activateVoiceSubTab(key) {
+  const sub = key === "dub" ? "dub" : "voice";
+  document.querySelectorAll(".voice-sub-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.voiceSub === sub);
   });
+  const pVoice = document.getElementById("gen-pane-voice");
+  const pDub = document.getElementById("gen-pane-dub");
+  if (pVoice) pVoice.classList.toggle("active", sub === "voice");
+  if (pDub) pDub.classList.toggle("active", sub === "dub");
+  try { localStorage.setItem("noirshot_voice_subtab", sub); } catch (_) {}
+}
+window.activateVoiceSubTab = activateVoiceSubTab;
 
-  let saved = "voice";
-  try { saved = localStorage.getItem("noirshot_create_subtab") || "voice"; } catch (_) {}
-  activateGenTab(document.getElementById(`gen-pane-${saved}`) ? saved : "voice");
+(() => {
+  const btns = Array.from(document.querySelectorAll(".voice-sub-btn"));
+  if (!btns.length) return;
+  btns.forEach((btn) => {
+    btn.addEventListener("click", () => activateVoiceSubTab(btn.dataset.voiceSub));
+  });
+  let savedSub = "voice";
+  try { savedSub = localStorage.getItem("noirshot_voice_subtab") || "voice"; } catch (_) {}
+  activateVoiceSubTab(savedSub);
 })();
 
 
@@ -1358,20 +1373,22 @@ function friendlyWorkflow(wf) {
   updateGreeting();
 
   function openTab(tabKey) {
-    const btn = document.querySelector(`.nav-btn[data-tab="${tabKey}"]`);
-    if (btn) btn.click();
+    if (typeof window.activateMainTab === "function") window.activateMainTab(tabKey);
   }
 
-  if ($("btn-new-creation")) $("btn-new-creation").onclick = () => openTab("launch");
+  if ($("btn-new-creation")) $("btn-new-creation").onclick = () => openTab("image");
   if ($("kpi-done")) $("kpi-done").onclick = () => $("latest-drawer")?.scrollIntoView({ behavior: "smooth" });
   if ($("kpi-vram")) $("kpi-vram").onclick = () => openTab("radar");
 
   document.querySelectorAll("[data-jump-gen]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.jumpGen;
-      openTab("launch");
-      const sub = document.querySelector(`.gen-tab[data-gen="${target}"]`);
-      if (sub) sub.click();
+      if (target === "voice" || target === "dub") {
+        openTab("voice");
+        window.activateVoiceSubTab?.(target);
+      } else {
+        openTab(target);
+      }
     });
   });
 
@@ -1795,25 +1812,18 @@ function friendlyWorkflow(wf) {
 })();
 
 
-// === STUDIO PROFILE ENGINE (SPEED / BALANCED / PERFORMANCE) ===
+// === STUDIO 2-MODE PROFILE ENGINE (BALANCED / PERFORMANCE) ===
 (() => {
   const PROFILES = {
-    speed: {
-      summary: "Speed — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1024px) · 3D (5k fast) · Subtitles-only dub · Flow B Music",
-      imgSize: "1024x1024", imgUpsampler: false,
-      dubVoice: false,
-      d3Cleanup: "fast", d3Faces: "5000", d3Res: "1024", d3Tex: "512",
-      chatModel: "",
-    },
     balanced: {
-      summary: "Balanced — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1024px + upsampler) · 3D (20k auto) · Full Dub · Flow B Music",
+      summary: "Balanced — Daily efficiency defaults: FLUX 3 Klein 1024px+upsampler · 3D 20k/1K auto · Full Dub · Flow B Music",
       imgSize: "1024x1024", imgUpsampler: true,
       dubVoice: true,
       d3Cleanup: "auto", d3Faces: "20000", d3Res: "1024", d3Tex: "1024",
       chatModel: "",
     },
     performance: {
-      summary: "Performance — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1280×720 + upsampler) · 3D (50k/2K rebuild) · Full Dub · Flow B Music",
+      summary: "Performance — Max detail defaults: FLUX 3 Klein 1280×720+upsampler · 3D 50k/2K rebuild · Full Dub · Flow B Music",
       imgSize: "1280x720", imgUpsampler: true,
       dubVoice: true,
       d3Cleanup: "rebuild", d3Faces: "50000", d3Res: "1536", d3Tex: "2048",
@@ -1821,23 +1831,26 @@ function friendlyWorkflow(wf) {
     },
   };
 
-  function applyStudioProfile(key) {
-    const p = PROFILES[key] || PROFILES.balanced;
+  function applyStudioProfile(rawKey) {
+    // Normalize any legacy "speed" or unknown profile to "balanced"
+    const key = rawKey === "performance" ? "performance" : "balanced";
+    const p = PROFILES[key];
     window.__nsStudioProfile = key;
 
+    const bar = $("studio-profile-bar");
+    if (bar) bar.title = p.summary;
     document.querySelectorAll("#studio-profile-bar .prof-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.profile === key);
     });
-    if ($("profile-summary")) $("profile-summary").textContent = p.summary;
 
-    // 1. Image Studio defaults
+    // Image defaults
     if ($("ib-size")) $("ib-size").value = p.imgSize;
     if ($("ib-upsampler")) $("ib-upsampler").checked = p.imgUpsampler;
 
-    // 2. Tamil -> English Dub
+    // Tamil -> English Dub
     if ($("wb-dub")) $("wb-dub").checked = p.dubVoice;
 
-    // 3. 3D Models
+    // 3D Models
     if ($("wd-cleanup")) $("wd-cleanup").value = p.d3Cleanup;
     if ($("wd-faces")) $("wd-faces").value = p.d3Faces;
     if ($("wd-res")) $("wd-res").value = p.d3Res;
@@ -1846,7 +1859,7 @@ function friendlyWorkflow(wf) {
       $("wd-preset-note").textContent = `${key.toUpperCase()} mode · ${p.d3Res} res · ${Number(p.d3Faces)/1000}k faces · ${p.d3Tex}px texture · Cleanup: ${p.d3Cleanup}`;
     }
 
-    // 5. Local Chat default model
+    // Local Chat default model
     if ($("ai-model") && p.chatModel && [...$("ai-model").options].some((o) => o.value === p.chatModel)) $("ai-model").value = p.chatModel;
 
     try { localStorage.setItem("noirshot_studio_profile", key); } catch (_) {}
@@ -1858,7 +1871,7 @@ function friendlyWorkflow(wf) {
 
   let saved = "balanced";
   try { saved = localStorage.getItem("noirshot_studio_profile") || "balanced"; } catch (_) {}
-  applyStudioProfile(PROFILES[saved] ? saved : "balanced");
+  applyStudioProfile(saved);
 })();
 
 
@@ -2753,12 +2766,12 @@ syncLocalLlmIdleState();
       const btn = $("btn-trainer-launch");
       if (t.installed) {
         if (tb) tb.textContent = t.online ? "Trainer ONLINE :8888" : "Trainer Ready";
-        if (btn) { btn.disabled = false; btn.title = "Launch Unsloth Studio (:8888)"; }
-        trainerTxt = t.online ? "Trainer online (:8888)" : "Trainer installed (standby)";
+        if (btn) { btn.disabled = false; btn.title = `Launch Unsloth Studio (:8888) from ${t.env_dir || "/mnt/ai_vault/training/envs/unsloth"}`; }
+        trainerTxt = t.online ? `Trainer online (:8888)` : `Trainer ready (${t.env_dir || "/mnt/ai_vault/training/envs/unsloth"})`;
       } else {
         if (tb) tb.textContent = "Not installed yet";
-        if (btn) { btn.disabled = true; btn.title = "Unsloth Studio not installed yet"; }
-        trainerTxt = "Trainer: Not installed yet";
+        if (btn) { btn.disabled = true; btn.title = `Unsloth Studio not installed yet (${t.env_dir || "/mnt/ai_vault/training/envs/unsloth"})`; }
+        trainerTxt = `Trainer: Not installed yet (${t.training_root || "/mnt/ai_vault/training"})`;
       }
     } catch (_) {}
 
@@ -2986,7 +2999,7 @@ syncLocalLlmIdleState();
   if ($("btn-img-open-ds-folder")) {
     $("btn-img-open-ds-folder").onclick = () => {
       const ds = ($("ds-select").value || "").trim();
-      const target = ds ? `/mnt/ai_data/outputs/images/datasets/${ds}` : "/mnt/ai_data/outputs/images/datasets";
+      const target = ds ? `/mnt/ai_vault/training/datasets/images/${ds}` : "/mnt/ai_vault/training/datasets/images";
       window.openProjectFolder(target);
     };
   }
@@ -3090,7 +3103,8 @@ syncLocalLlmIdleState();
     };
   }
 
-  if (document.getElementById("gen-pane-image")?.classList.contains("active")) {
-    window.refreshImageStudio();
-  }
+  // Boot active sidebar tab (default: Image; migrates legacy launch/create keys)
+  let savedMainTab = "image";
+  try { savedMainTab = localStorage.getItem("noirshot_active_tab") || "image"; } catch (_) {}
+  window.activateMainTab?.(savedMainTab);
 })();
