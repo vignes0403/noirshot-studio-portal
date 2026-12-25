@@ -369,6 +369,22 @@
             <button class="voice-sub-btn" data-voice-sub="dub" type="button">Tamil → English Dub</button>
           </div>
 
+          <div class="card" style="margin-bottom:12px">
+            <div class="sec-head" style="margin-bottom:4px;flex-wrap:wrap;gap:8px">
+              <div class="row-inline" style="gap:8px;align-items:center;flex-wrap:wrap">
+                <div class="card-title" style="margin:0">Qwen3-TTS Fine-Tune (:8889)</div>
+                <span class="chip" id="voice-trainer-badge">Checking...</span>
+              </div>
+              <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                <button class="btn primary" id="btn-voice-trainer-launch" type="button">Launch</button>
+                <button class="btn" id="btn-voice-trainer-stop" type="button">Stop</button>
+                <a class="btn" id="btn-voice-trainer-open" href="http://127.0.0.1:8889/" target="_blank" rel="noopener">Open Trainer ↗</a>
+              </div>
+            </div>
+            <div class="muted" id="voice-trainer-note">Full fixed-voice checkpoint; keeps zero-shot clone untouched.</div>
+            <div class="status-msg" id="voice-trainer-msg"></div>
+          </div>
+
           <div class="gen-pane active" id="gen-pane-voice">
             <div class="card">
               <div class="card-title">Voice (Qwen3-TTS · -14 LUFS)</div>
@@ -522,6 +538,22 @@
           <div class="gen-pane active" id="gen-pane-music">
             <datalist id="music-library-paths"></datalist>
             <datalist id="music-reference-paths"></datalist>
+
+            <div class="card" style="margin-bottom:12px">
+              <div class="sec-head" style="margin-bottom:4px;flex-wrap:wrap;gap:8px">
+                <div class="row-inline" style="gap:8px;align-items:center;flex-wrap:wrap">
+                  <div class="card-title" style="margin:0">ACE-Step 1.5 Trainer (:8890)</div>
+                  <span class="chip" id="music-trainer-badge">Checking...</span>
+                </div>
+                <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                  <button class="btn primary" id="btn-music-trainer-launch" type="button">Launch</button>
+                  <button class="btn" id="btn-music-trainer-stop" type="button">Stop</button>
+                  <a class="btn" id="btn-music-trainer-open" href="http://127.0.0.1:8890/" target="_blank" rel="noopener">Open Trainer ↗</a>
+                </div>
+              </div>
+              <div class="muted" id="music-trainer-note">ACE-Step 1.5; keep INT8 OFF when loading LoRAs.</div>
+              <div class="status-msg" id="music-trainer-msg"></div>
+            </div>
 
             <div class="card" style="margin-bottom:12px">
               <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">

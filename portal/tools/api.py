@@ -603,21 +603,27 @@ def api_trainer_status():
     return get_trainer_status()
 
 
+class TrainerActionRequest(BaseModel):
+    trainer: str = "unsloth"
+
+
 @app.post("/trainer/launch")
-def api_trainer_launch():
+def api_trainer_launch(trainer: str | None = None, req: TrainerActionRequest | None = None):
+    tid = (trainer or (req.trainer if req else "") or "unsloth").strip()
     try:
-        return launch_trainer()
-    except FileNotFoundError as exc:
+        return launch_trainer(tid)
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.post("/trainer/stop")
-def api_trainer_stop():
+def api_trainer_stop(trainer: str | None = None, req: TrainerActionRequest | None = None):
+    tid = (trainer or (req.trainer if req else "") or "unsloth").strip()
     try:
-        return stop_trainer()
-    except FileNotFoundError as exc:
+        return stop_trainer(tid)
+    except (FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc))

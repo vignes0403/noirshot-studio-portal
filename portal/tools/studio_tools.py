@@ -1831,32 +1831,36 @@ TRAINERS: dict[str, dict[str, Any]] = {
         "port": 8888,
         "datasets_dir": TRAINER_DATASETS_DIR / "images",
         "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "images",
-        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "flux3-image-klein-base-bf16.safetensors",
+        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "flux3_klein_base/diffusion_models/flux3-image-klein-base-bf16.safetensors",
         "parked": False,
     },
     "qwen3-tts-ft": {
         "id": "qwen3-tts-ft",
-        "phase": "Phase 2 (Optional)",
+        "phase": "Phase 2",
         "workload": "Voice",
         "label": "Qwen3-TTS Fine-Tune (12Hz-1.7B-Base)",
         "venv": QWEN_TTS_FT_VENV,
-        "port": None,
+        "port": 8889,
+        "launcher": QWEN_TTS_FT_VENV / "launch.sh",
+        "log_path": TRAINER_CACHE_DIR / "tmp" / "qwen3_tts_ft.log",
         "datasets_dir": TRAINER_DATASETS_DIR / "voice",
         "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "voice",
         "base_weights_path": Path("/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base"),
-        "parked": True,
+        "parked": False,
     },
     "acestep-train": {
         "id": "acestep-train",
-        "phase": "Phase 3 (Optional)",
+        "phase": "Phase 3",
         "workload": "Music",
         "label": "ACE-Step 1.5 Trainer (2B / XL 4B)",
         "venv": ACESTEP_TRAIN_VENV,
-        "port": None,
+        "port": 8890,
+        "launcher": ACESTEP_TRAIN_VENV / "launch.sh",
+        "log_path": TRAINER_CACHE_DIR / "tmp" / "acestep_train.log",
         "datasets_dir": TRAINER_DATASETS_DIR / "music",
         "checkpoints_dir": TRAINER_CHECKPOINTS_DIR / "music",
-        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "acestep-v1.5",
-        "parked": True,
+        "base_weights_path": TRAINER_BASE_WEIGHTS_DIR / "acestep_15",
+        "parked": False,
     },
 }
 
@@ -2038,22 +2042,27 @@ def save_dataset_caption(name: str, filename: str, caption: str) -> dict[str, An
     }
 
 
+def _trainer_port_open(port: int | None) -> bool:
+    if not port:
+        return False
+    try:
+        with _af_socket.create_connection(("127.0.0.1", int(port)), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
 def get_trainer_status() -> dict[str, Any]:
     """Report all 3 registered local trainers under /mnt/ai_vault/training/ (Unsloth keys top-level for compat)."""
     installed = UNSLOTH_VENV.is_dir()
-    online = False
-    try:
-        with _af_socket.create_connection(("127.0.0.1", TRAINER_PORT), timeout=0.15):
-            online = True
-    except OSError:
-        online = False
+    online = _trainer_port_open(TRAINER_PORT)
 
     registry_out: dict[str, dict[str, Any]] = {}
     for tid, meta in TRAINERS.items():
         t_venv = Path(meta["venv"])
         t_installed = t_venv.is_dir()
         t_port = meta.get("port")
-        t_online = online if tid == "unsloth" else False
+        t_online = _trainer_port_open(t_port)
         t_state = "online" if t_online else ("ready" if t_installed else ("parked" if meta.get("parked") else "not_installed"))
         registry_out[tid] = {
             "id": tid,
@@ -2062,6 +2071,7 @@ def get_trainer_status() -> dict[str, Any]:
             "label": meta["label"],
             "venv": str(t_venv),
             "port": t_port,
+            "url": f"http://127.0.0.1:{t_port}/" if t_port else None,
             "installed": t_installed,
             "online": t_online,
             "parked": bool(meta.get("parked")),
@@ -2099,6 +2109,8 @@ def _trainer_env() -> dict[str, str]:
     env = os.environ.copy()
     hf_home = TRAINER_CACHE_DIR / "hf"
     uv_cache = TRAINER_CACHE_DIR / "uv"
+    pip_cache = TRAINER_CACHE_DIR / "pip"
+    tmp_dir = TRAINER_CACHE_DIR / "tmp"
     for d in (
         TRAINER_ENVS_DIR,
         TRAINER_BASE_WEIGHTS_DIR,
@@ -2110,43 +2122,82 @@ def _trainer_env() -> dict[str, str]:
         TRAINER_CHECKPOINTS_DIR / "music",
         hf_home,
         uv_cache,
+        pip_cache,
+        tmp_dir,
     ):
         d.mkdir(parents=True, exist_ok=True)
+    env["UNSLOTH_STUDIO_HOME"] = str(UNSLOTH_VENV)
     env["TRAINING_ROOT"] = str(TRAINING_ROOT)
     env["TRAINER_BASE_WEIGHTS_DIR"] = str(TRAINER_BASE_WEIGHTS_DIR)
     env["TRAINER_DATASETS_DIR"] = str(TRAINER_DATASETS_DIR)
     env["TRAINER_CHECKPOINTS_DIR"] = str(TRAINER_CHECKPOINTS_DIR)
     env["HF_HOME"] = str(hf_home)
     env["UV_CACHE_DIR"] = str(uv_cache)
+    env["PIP_CACHE_DIR"] = str(pip_cache)
+    env["TMPDIR"] = str(tmp_dir)
+    env["XDG_CACHE_HOME"] = str(TRAINER_CACHE_DIR)
     return env
 
 
-def launch_trainer() -> dict[str, Any]:
-    """Free GPU VRAM and start Unsloth Studio on :8888 if installed under /mnt/ai_vault/training/envs/unsloth."""
+def launch_trainer(name: str = "unsloth") -> dict[str, Any]:
+    """Free GPU VRAM and start a registered trainer ('unsloth' :8888 or 'qwen3-tts-ft' :8889)."""
+    tid = (name or "unsloth").strip()
+    if tid not in TRAINERS:
+        raise ValueError(f"Unknown trainer: {tid}")
     if not TRAINING_ROOT.parent.exists():
         raise RuntimeError("/mnt/ai_vault is not mounted")
-    if not UNSLOTH_VENV.is_dir():
-        raise FileNotFoundError(f"Unsloth Studio not installed yet (expected at {UNSLOTH_VENV})")
-    launcher = UNSLOTH_VENV / "launch.sh"
-    if not launcher.is_file():
-        raise FileNotFoundError(f"Unsloth Studio launcher not found: {launcher}")
+    meta = TRAINERS[tid]
+    t_venv = Path(meta["venv"])
+    t_port = meta.get("port")
+    if not t_venv.is_dir():
+        raise FileNotFoundError(f"Trainer '{tid}' not installed yet (expected at {t_venv})")
+    if tid == "unsloth":
+        unsloth_bin = t_venv / "bin" / "unsloth"
+        if not unsloth_bin.is_file():
+            raise FileNotFoundError(f"Unsloth binary not found: {unsloth_bin}")
+        cmd = [str(unsloth_bin), "studio", "-p", str(t_port or TRAINER_PORT), "-H", "127.0.0.1"]
+        log_path = TRAINER_CACHE_DIR / "tmp" / "unsloth_studio.log"
+    else:
+        launcher = Path(meta.get("launcher") or (t_venv / "launch.sh"))
+        if not launcher.is_file():
+            raise FileNotFoundError(f"Trainer '{tid}' launcher not found: {launcher}")
+        cmd = ["bash", str(launcher)]
+        log_path = Path(meta.get("log_path") or (TRAINER_CACHE_DIR / "tmp" / f"{tid}.log"))
     studio_free()
-    subprocess.Popen(
-        ["bash", str(launcher)],
-        env=_trainer_env(),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
-    time.sleep(1.0)
+    env = _trainer_env()
+    if t_port:
+        env["GRADIO_SERVER_NAME"] = "127.0.0.1"
+        env["GRADIO_SERVER_PORT"] = str(t_port)
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    log_fh = log_path.open("ab")
+    try:
+        subprocess.Popen(
+            cmd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=log_fh,
+            stderr=log_fh,
+            start_new_session=True,
+        )
+    finally:
+        log_fh.close()
+    if t_port:
+        for _ in range(45):
+            if _trainer_port_open(t_port):
+                break
+            time.sleep(1.0)
     return get_trainer_status()
 
 
-def stop_trainer() -> dict[str, Any]:
-    """Stop Unsloth Studio (:8888) if installed/running."""
-    if not UNSLOTH_VENV.is_dir():
-        raise FileNotFoundError(f"Unsloth Studio not installed yet (expected at {UNSLOTH_VENV})")
-    subprocess.run(["pkill", "-TERM", "-f", str(UNSLOTH_VENV)], check=False)
+def stop_trainer(name: str = "unsloth") -> dict[str, Any]:
+    """Stop a registered trainer cleanly using a pattern strictly scoped to its /mnt/ai_vault/training/envs/<name> path."""
+    tid = (name or "unsloth").strip()
+    if tid not in TRAINERS:
+        raise ValueError(f"Unknown trainer: {tid}")
+    t_venv = Path(TRAINERS[tid]["venv"])
+    if not t_venv.is_dir():
+        raise FileNotFoundError(f"Trainer '{tid}' not installed yet (expected at {t_venv})")
+    _stop_pattern_local(re.escape(str(t_venv)))
     time.sleep(0.5)
     return get_trainer_status()
 

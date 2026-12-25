@@ -30,8 +30,10 @@ function activateMainTab(rawTab) {
   try { localStorage.setItem("noirshot_active_tab", tab); } catch (_) {}
 
   if (tab === "image" && typeof refreshImageStudio === "function") refreshImageStudio();
+  if (tab === "voice" && typeof refreshAllTrainersUI === "function") refreshAllTrainersUI();
   if (tab === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
   if (tab === "music") {
+    if (typeof refreshAllTrainersUI === "function") refreshAllTrainersUI();
     if (typeof refreshComfyStatus === "function") refreshComfyStatus();
     if (typeof refreshComfyWorkflows === "function") refreshComfyWorkflows();
     if (typeof refreshMusicReferences === "function") refreshMusicReferences();
@@ -3107,4 +3109,96 @@ syncLocalLlmIdleState();
   let savedMainTab = "image";
   try { savedMainTab = localStorage.getItem("noirshot_active_tab") || "image"; } catch (_) {}
   window.activateMainTab?.(savedMainTab);
+})();
+
+
+// === PASS 5D: VOICE (:8889) & MUSIC (:8890) TRAINER LAUNCH/STOP/OPEN CONTROLS ===
+(() => {
+  const CARDS = [
+    {
+      id: "qwen3-tts-ft",
+      port: 8889,
+      badge: "voice-trainer-badge",
+      launch: "btn-voice-trainer-launch",
+      stop: "btn-voice-trainer-stop",
+      open: "btn-voice-trainer-open",
+      msg: "voice-trainer-msg",
+    },
+    {
+      id: "acestep-train",
+      port: 8890,
+      badge: "music-trainer-badge",
+      launch: "btn-music-trainer-launch",
+      stop: "btn-music-trainer-stop",
+      open: "btn-music-trainer-open",
+      msg: "music-trainer-msg",
+    },
+  ];
+
+  async function refreshAllTrainersUI() {
+    try {
+      const data = await api("/trainer/status");
+      const trainers = data.trainers || {};
+      CARDS.forEach((c) => {
+        const info = trainers[c.id] || {};
+        const badge = $(c.badge);
+        const lBtn = $(c.launch);
+        const sBtn = $(c.stop);
+        const oLink = $(c.open);
+        if (badge) {
+          badge.textContent = info.online
+            ? `ONLINE :${c.port}`
+            : (info.installed ? "READY" : "NOT INSTALLED");
+          badge.classList.toggle("ok", !!info.online);
+        }
+        if (lBtn) lBtn.disabled = !info.installed;
+        if (sBtn) sBtn.disabled = !info.online;
+        if (oLink && info.url) oLink.href = info.url;
+      });
+    } catch (_) {}
+  }
+  window.refreshAllTrainersUI = refreshAllTrainersUI;
+
+  CARDS.forEach((c) => {
+    const lBtn = $(c.launch);
+    const sBtn = $(c.stop);
+    const msgEl = () => $(c.msg);
+    if (lBtn) {
+      lBtn.onclick = async () => {
+        lBtn.disabled = true;
+        if (msgEl()) msgEl().textContent = `Freeing VRAM and launching ${c.id} (:${c.port})...`;
+        try {
+          const res = await api("/trainer/launch", {
+            method: "POST",
+            body: JSON.stringify({ trainer: c.id }),
+          });
+          const online = !!(res.trainers?.[c.id]?.online);
+          if (msgEl()) msgEl().textContent = online ? `${c.id} online (:${c.port}).` : `${c.id} launch requested (check log if still booting).`;
+        } catch (e) {
+          if (msgEl()) msgEl().textContent = `ERR: ${e.message}`;
+        } finally {
+          await refreshAllTrainersUI();
+        }
+      };
+    }
+    if (sBtn) {
+      sBtn.onclick = async () => {
+        sBtn.disabled = true;
+        if (msgEl()) msgEl().textContent = `Stopping ${c.id} (:${c.port})...`;
+        try {
+          await api("/trainer/stop", {
+            method: "POST",
+            body: JSON.stringify({ trainer: c.id }),
+          });
+          if (msgEl()) msgEl().textContent = `${c.id} stopped.`;
+        } catch (e) {
+          if (msgEl()) msgEl().textContent = `ERR: ${e.message}`;
+        } finally {
+          await refreshAllTrainersUI();
+        }
+      };
+    }
+  });
+
+  refreshAllTrainersUI();
 })();
