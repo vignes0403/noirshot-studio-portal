@@ -312,7 +312,7 @@ def get_studio_ports() -> list[str]:
     res = run_command(["ss", "-ltn"])
     if "output" not in res:
         return []
-    watch = (":7860", ":7861", ":7862", ":8000", ":8080", ":8777", ":5678", ":11434", ":23765")
+    watch = (":7861", ":7862", ":8000", ":8080", ":8777", ":5678", ":11434", ":23765")
     active = []
     for line in res["output"].splitlines():
         if any(f"{p} " in line or line.endswith(p) for p in watch):
@@ -613,7 +613,6 @@ def get_studio_dock() -> dict[str, Any]:
     import socket
 
     services = [
-        {"name": "SD.Next", "port": 7860, "url": "http://127.0.0.1:7860/", "hint": "cd /mnt/ai_data/environments/sdnext/app && ./webui.sh --use-rocm --listen --api"},
         {"name": "Voice Studio", "port": 7861, "url": "http://127.0.0.1:7861/", "hint": "Qwen3-TTS Gradio (:7861)"},
         {"name": "AssetFurnace", "port": 8777, "url": "http://127.0.0.1:8777/", "hint": "/mnt/ai_data/apps/assetfurnace (:8777)"},
         {"name": "ACE Music", "port": 23765, "url": "http://127.0.0.1:23765/", "launch_endpoint": "/music/launch", "hint": "studio music (:23765)"},

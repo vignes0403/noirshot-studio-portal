@@ -9,7 +9,7 @@ from typing import Any, Literal
 from pathlib import Path
 from urllib.parse import quote
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastmcp import FastMCP
@@ -29,25 +29,43 @@ from tools.jobs_db import (
 )
 from tools.studio_tools import ACEMUSIC_OUT_DIR, IMAGE_MODEL_PRESETS, LLM_MODEL_PRESETS, ensure_project_dir, run_local_llm, sanitize_slug, studio_free, validate_media_input
 from tools.studio_tools import (
+    ALLOWED_IMAGE_ROOT,
+    IMAGES_DATASETS_DIR,
+    IMAGES_EDITS_DIR,
+    IMAGES_EDITS_INPUTS_DIR,
+    IMAGES_GENERATED_DIR,
     MUSIC_MASTERED_DIR,
     MUSIC_STEMS_DIR,
+    _DATASET_IMG_EXTS,
+    _safe_dataset_name,
+    _safe_image_basename,
+    create_dataset,
     free_comfyui_vram,
     generate_music_track,
     get_assetfurnace_status,
     get_comfyui_status,
+    get_dataset,
     get_music_status,
+    get_trainer_status,
     launch_assetfurnace_ui,
     launch_comfyui,
     launch_music_ui,
+    launch_trainer,
     list_assetfurnace_library,
     list_comfyui_workflows,
+    list_datasets,
+    list_image_library,
+    list_image_loras,
     list_music_library,
     list_music_references,
     resolve_assetfurnace_file,
+    resolve_image_file,
     resolve_music_file,
+    save_dataset_caption,
     start_comfyui_idle_watchdog,
     stop_comfyui,
     stop_comfyui_idle_watchdog,
+    stop_trainer,
 )
 from tools.catalog import get_live_catalog
 from tools.chat_store import compress_thread_to_memory, create_project, create_thread, get_thread_messages, list_projects, list_threads, send_chat_turn, update_project_memory
@@ -56,7 +74,6 @@ from tools.worker import get_worker_control_state, start_cpu_job_thread, start_w
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _LOG_NOISE_TOKENS = (
-    "/sdapi/v1/progress",
     "/jobs/active-live",
     "/diagnostics/",
     "GET /jobs",
@@ -132,11 +149,11 @@ def submit_script_to_assets_job(
     script_lines: list[str] | None = None,
     still_prompts: list[str] | None = None,
     language: str = "English",
-    image_model: str = "Z-Image-Turbo",
-    steps: int = 8,
+    image_model: str = "FLUX 3 Image Klein (ComfyUI)",
+    steps: int = 16,
     cfg_scale: float = 1.0,
 ) -> dict[str, Any]:
-    """Queue a Script -> Qwen3-TTS Voice -> SD.Next Stills job (always requires human approval)."""
+    """Queue a Script -> Qwen3-TTS Voice job (stills retired pending Pass 4B ComfyUI FLUX 3 Klein wiring)."""
     if not script_lines and not still_prompts:
         return {"error": "Provide at least one script line or still prompt"}
     slug = sanitize_slug(project_slug)
@@ -230,8 +247,45 @@ class MusicSeparateRequest(BaseModel):
     format: Literal["flac", "wav"] = "flac"
 
 
+class CreateDatasetRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+
+
+class SaveCaptionRequest(BaseModel):
+    filename: str
+    caption: str = ""
+
+
+class ImageBatchRequest(BaseModel):
+    prompts: list[str]
+    slug: str = "flux3-batch"
+    variations: int = 1
+    width: int = 1024
+    height: int = 1024
+    seed: int = -1
+    steps: int = 16
+    upsampler: bool = True
+    lora_name: str = ""
+    lora_strength: float = 0.0
+    require_approval: bool = False
+
+
+class ImageEditRequest(BaseModel):
+    input_image: str
+    prompt: str
+    output_name: str = "flux3-edit"
+    width: int = 1024
+    height: int = 1024
+    seed: int = -1
+    steps: int = 16
+    upsampler: bool = True
+    lora_name: str = ""
+    lora_strength: float = 0.0
+    require_approval: bool = False
+
+
 class CreateJobRequest(BaseModel):
-    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d", "music", "music_master", "music_stems"]
+    workflow: Literal["script_to_assets", "tamil_video_to_dub", "image_or_prompt_to_3d", "image_batch", "image_edit", "music", "music_master", "music_stems"]
     project_slug: str = Field(..., min_length=1, max_length=60)
     payload: dict[str, Any]
     require_approval: bool = True
@@ -330,6 +384,204 @@ def api_comfyui_free_vram():
 @app.get("/comfyui/workflows")
 def api_comfyui_workflows():
     return list_comfyui_workflows()
+
+
+@app.get("/images/loras")
+def api_images_loras():
+    return {"items": list_image_loras()}
+
+
+@app.get("/images/library")
+def api_images_library(limit: int = 30):
+    return {"items": list_image_library(limit=limit)}
+
+
+@app.get("/images/file")
+def api_images_file(path: str):
+    try:
+        target = resolve_image_file(path)
+    except PermissionError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="Image file not found")
+    return FileResponse(str(target), filename=target.name)
+
+
+@app.get("/images/datasets")
+def api_images_list_datasets():
+    return {"items": list_datasets()}
+
+
+@app.post("/images/datasets")
+def api_images_create_dataset(req: CreateDatasetRequest):
+    try:
+        return create_dataset(req.name)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@app.get("/images/datasets/{name}")
+def api_images_get_dataset(name: str):
+    try:
+        return get_dataset(name)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/images/datasets/{name}/upload")
+async def api_images_upload_dataset(name: str, files: list[UploadFile] = File(...)):
+    try:
+        safe_ds = _safe_dataset_name(name)
+        ds_dir = (IMAGES_DATASETS_DIR / safe_ds).resolve()
+        if not ds_dir.is_relative_to(IMAGES_DATASETS_DIR.resolve()):
+            raise HTTPException(status_code=400, detail="Invalid dataset path")
+        ds_dir.mkdir(parents=True, exist_ok=True)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    saved: list[str] = []
+    for uf in files:
+        if not uf.filename:
+            continue
+        try:
+            safe_fn = _safe_image_basename(uf.filename)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        dst = (ds_dir / safe_fn).resolve()
+        if not dst.is_relative_to(ds_dir):
+            raise HTTPException(status_code=400, detail="Invalid filename")
+        data = await uf.read()
+        if len(data) > 40 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail=f"File too large (>40MB): {safe_fn}")
+        dst.write_bytes(data)
+        saved.append(safe_fn)
+    if not saved:
+        raise HTTPException(status_code=400, detail="No valid image files uploaded")
+    return {"ok": True, "uploaded": saved, "dataset": get_dataset(safe_ds)}
+
+
+@app.post("/images/datasets/{name}/caption")
+def api_images_save_caption(name: str, req: SaveCaptionRequest):
+    try:
+        return save_dataset_caption(name, req.filename, req.caption)
+    except (ValueError, PermissionError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
+@app.post("/images/upload")
+async def api_images_upload_input(file: UploadFile = File(...)):
+    import uuid
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Missing filename")
+    try:
+        safe_fn = _safe_image_basename(file.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    IMAGES_EDITS_INPUTS_DIR.mkdir(parents=True, exist_ok=True)
+    stem = Path(safe_fn).stem
+    ext = Path(safe_fn).suffix.lower()
+    out_name = f"{stem}_{uuid.uuid4().hex[:8]}{ext}"
+    dst = (IMAGES_EDITS_INPUTS_DIR / out_name).resolve()
+    if not dst.is_relative_to(IMAGES_EDITS_INPUTS_DIR.resolve()):
+        raise HTTPException(status_code=400, detail="Invalid upload path")
+    data = await file.read()
+    if len(data) > 40 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="File too large (>40MB)")
+    dst.write_bytes(data)
+    rel = dst.relative_to(ALLOWED_IMAGE_ROOT).as_posix()
+    return {"ok": True, "filename": out_name, "path": str(dst), "rel_path": rel, "url": f"/images/file?path={quote(rel)}"}
+
+
+@app.post("/images/batch")
+def api_images_batch(req: ImageBatchRequest):
+    clean_prompts = [p.strip() for p in (req.prompts or []) if p and p.strip()]
+    if not clean_prompts:
+        raise HTTPException(status_code=400, detail="Provide at least one prompt")
+    slug = sanitize_slug(req.slug or "flux3-batch")
+    IMAGES_GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    return create_job(
+        workflow="image_batch",
+        project_slug=slug,
+        project_dir=str(IMAGES_GENERATED_DIR),
+        payload={
+            "prompts": clean_prompts,
+            "slug": slug,
+            "variations": max(1, min(int(req.variations or 1), 4)),
+            "width": int(req.width or 1024),
+            "height": int(req.height or 1024),
+            "seed": int(req.seed if req.seed is not None else -1),
+            "steps": int(req.steps or 16),
+            "upsampler": bool(req.upsampler),
+            "lora_name": str(req.lora_name or ""),
+            "lora_strength": float(req.lora_strength or 0.0),
+        },
+        require_approval=bool(req.require_approval),
+    )
+
+
+@app.post("/images/edit")
+def api_images_edit(req: ImageEditRequest):
+    if not (req.input_image or "").strip():
+        raise HTTPException(status_code=400, detail="input_image is required")
+    if not (req.prompt or "").strip():
+        raise HTTPException(status_code=400, detail="prompt is required")
+    # Validate path stays under ALLOWED_IMAGE_ROOT
+    raw = req.input_image.strip()
+    p = Path(raw)
+    if not p.is_absolute():
+        p = ALLOWED_IMAGE_ROOT / p
+    rp = p.resolve()
+    if not rp.is_relative_to(ALLOWED_IMAGE_ROOT.resolve()) or not rp.is_file() or rp.suffix.lower() not in _DATASET_IMG_EXTS:
+        raise HTTPException(status_code=400, detail="input_image must be an existing image inside /mnt/ai_data/outputs/images")
+    slug = sanitize_slug(req.output_name or "flux3-edit")
+    IMAGES_EDITS_DIR.mkdir(parents=True, exist_ok=True)
+    return create_job(
+        workflow="image_edit",
+        project_slug=slug,
+        project_dir=str(IMAGES_EDITS_DIR),
+        payload={
+            "input_image": str(rp),
+            "prompt": req.prompt.strip(),
+            "output_name": slug,
+            "width": int(req.width or 1024),
+            "height": int(req.height or 1024),
+            "seed": int(req.seed if req.seed is not None else -1),
+            "steps": int(req.steps or 16),
+            "upsampler": bool(req.upsampler),
+            "lora_name": str(req.lora_name or ""),
+            "lora_strength": float(req.lora_strength or 0.0),
+        },
+        require_approval=bool(req.require_approval),
+    )
+
+
+@app.get("/trainer/status")
+def api_trainer_status():
+    return get_trainer_status()
+
+
+@app.post("/trainer/launch")
+def api_trainer_launch():
+    try:
+        return launch_trainer()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
+
+
+@app.post("/trainer/stop")
+def api_trainer_stop():
+    try:
+        return stop_trainer()
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @app.get("/music/references")
@@ -471,6 +723,28 @@ def api_create_job(req: CreateJobRequest):
     elif req.workflow == "image_or_prompt_to_3d":
         if not (payload.get("input_image") or "").strip() and not (payload.get("prompt") or "").strip():
             raise HTTPException(status_code=400, detail="Provide payload.input_image or payload.prompt for 3D workflow")
+    elif req.workflow == "image_batch":
+        if not (payload.get("prompts") or []):
+            raise HTTPException(status_code=400, detail="Provide payload.prompts for image_batch workflow")
+        IMAGES_GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+        return create_job(
+            workflow=req.workflow,
+            project_slug=slug,
+            project_dir=str(IMAGES_GENERATED_DIR),
+            payload=payload,
+            require_approval=req.require_approval,
+        )
+    elif req.workflow == "image_edit":
+        if not (payload.get("input_image") or "").strip() or not (payload.get("prompt") or "").strip():
+            raise HTTPException(status_code=400, detail="Provide payload.input_image and payload.prompt for image_edit workflow")
+        IMAGES_EDITS_DIR.mkdir(parents=True, exist_ok=True)
+        return create_job(
+            workflow=req.workflow,
+            project_slug=slug,
+            project_dir=str(IMAGES_EDITS_DIR),
+            payload=payload,
+            require_approval=req.require_approval,
+        )
     elif req.workflow == "music":
         if not (payload.get("prompt") or "").strip():
             raise HTTPException(status_code=400, detail="Provide payload.prompt for Music workflow")
@@ -556,11 +830,13 @@ def api_active_job_live():
     stages = job.get("stages") or []
 
     wf_labels = {
-        "script_to_assets": "Voice & Images",
+        "script_to_assets": "Voice (TTS)",
         "tamil_video_to_dub": "Tamil -> English Dub",
         "image_to_3d": "3D Asset Studio",
         "image_or_prompt_to_3d": "3D Asset Studio",
         "assetfurnace_3d": "3D Asset Studio",
+        "image_batch": "Image Batch (FLUX 3)",
+        "image_edit": "Image Edit (FLUX 3)",
         "music": "Music & Riffs",
         "music_master": "Music Master (Matchering)",
         "music_stems": "Stem Separation",
@@ -571,6 +847,8 @@ def api_active_job_live():
         "image_to_3d": "emerald",
         "image_or_prompt_to_3d": "emerald",
         "assetfurnace_3d": "emerald",
+        "image_batch": "blue",
+        "image_edit": "blue",
         "music": "pink",
         "music_master": "pink",
         "music_stems": "pink",
@@ -582,7 +860,7 @@ def api_active_job_live():
             flow_steps.append({"key": "qwen_tts_voice", "label": "Voice (TTS)"})
             flow_steps.append({"key": "ffmpeg_loudnorm", "label": "Audio -14 LUFS"})
         if payload.get("still_prompts"):
-            flow_steps.append({"key": "sdnext_stills", "label": "SD.Next Stills"})
+            flow_steps.append({"key": "image_stills_retired", "label": "Images (Pass 4B)"})
     elif wf == "tamil_video_to_dub":
         flow_steps = [
             {"key": "queued", "label": "Queued"},
@@ -591,6 +869,16 @@ def api_active_job_live():
         ]
         if payload.get("synthesize_dub", True):
             flow_steps.append({"key": "qwen_tts_dub", "label": "Voice Dub"})
+    elif wf == "image_batch":
+        flow_steps = [
+            {"key": "queued", "label": "Queued"},
+            {"key": "flux3_batch", "label": "FLUX 3 Klein Batch (:8188)"},
+        ]
+    elif wf == "image_edit":
+        flow_steps = [
+            {"key": "queued", "label": "Queued"},
+            {"key": "flux3_edit", "label": "FLUX 3 Klein Edit (:8188)"},
+        ]
     elif wf == "music":
         flow_steps = [
             {"key": "queued", "label": "Queued"},
@@ -639,33 +927,6 @@ def api_active_job_live():
         except Exception:
             elapsed_s = 0.0
 
-    sd_progress = None
-    sd_eta_s = None
-    sd_step = None
-    sd_steps = None
-    sd_state_job = ""
-    is_sd_stage = (
-        job.get("status") == "running"
-        and ("sdnext" in str(current_stage_name).lower())
-    )
-    if is_sd_stage:
-        try:
-            r = httpx.get("http://127.0.0.1:7860/sdapi/v1/progress?skip_current_image=true", timeout=0.5)
-            if r.status_code == 200:
-                pj = r.json() or {}
-                st_obj = pj.get("state") or {}
-                p_val = float(pj.get("progress") or 0.0)
-                sd_step = st_obj.get("sampling_step")
-                sd_steps = st_obj.get("sampling_steps")
-                sd_state_job = str(st_obj.get("job") or "").strip()
-                if p_val > 0.0 or (sd_steps and int(sd_steps) > 0):
-                    sd_progress = max(0.0, min(1.0, p_val))
-                    eta_raw = pj.get("eta_relative")
-                    if eta_raw is not None and float(eta_raw) > 0:
-                        sd_eta_s = round(float(eta_raw), 1)
-        except Exception:
-            pass
-
     def _read_last_meaningful(log_path: Path) -> tuple[str, float | None]:
         if not log_path.is_file():
             return ("", None)
@@ -691,11 +952,6 @@ def api_active_job_live():
     elif job.get("status") == "queued":
         detail_line = "Flow queue is paused — click Resume to start." if ctrl["queue_paused"] else "Approved and queued — waiting for worker pickup..."
         log_age_s = None
-    elif is_sd_stage:
-        log_source = "SD.Next"
-        detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/sdnext.log"))
-        if not detail_line:
-            detail_line = "Starting SD.Next ROCm server and loading model into VRAM..."
     elif "3d" in wf or "assetfurnace" in str(current_stage_name).lower():
         log_source = "AssetFurnace"
         detail_line, log_age_s = _read_last_meaningful(Path("/tmp/noirshot-studio/assetfurnace.log"))
@@ -726,15 +982,11 @@ def api_active_job_live():
     elif job.get("status") == "queued":
         percent = 4
         indeterminate = not ctrl["queue_paused"]
-    elif sd_progress is not None and sd_progress > 0.0:
-        stage_frac = (done_count + sd_progress) / total_work
-        percent = max(5, min(99, round(stage_frac * 100)))
-        indeterminate = False
     elif done_count > 0:
         percent = max(10, min(92, round((done_count / total_work) * 100)))
         indeterminate = True
 
-    stale = bool(job.get("status") == "running" and log_age_s is not None and log_age_s >= 45 and sd_progress in (None, 0.0))
+    stale = bool(job.get("status") == "running" and log_age_s is not None and log_age_s >= 45)
     stage_label = next((s["label"] for s in flow_steps if s["key"] == current_stage_name), str(current_stage_name))
 
     pause_pending = bool(job.get("id") in ctrl["paused_jobs"])
@@ -757,11 +1009,11 @@ def api_active_job_live():
         "flow_steps": flow_steps,
         "percent": percent,
         "indeterminate": indeterminate,
-        "sd_progress_pct": round(sd_progress * 100, 1) if sd_progress is not None else None,
-        "sd_step": sd_step,
-        "sd_steps": sd_steps,
-        "sd_eta_s": sd_eta_s,
-        "sd_job": sd_state_job,
+        "sd_progress_pct": None,
+        "sd_step": None,
+        "sd_steps": None,
+        "sd_eta_s": None,
+        "sd_job": "",
         "elapsed_s": round(elapsed_s, 1),
         "log_source": log_source,
         "log_line": detail_line,
@@ -1096,6 +1348,7 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
 
     root = Path("/mnt/ai_data/outputs/projects").resolve()
     music_root = ACEMUSIC_OUT_DIR.resolve()
+    images_root = ALLOWED_IMAGE_ROOT.resolve()
     raw_path = (req.path or "").strip() if req else ""
     if raw_path:
         target = Path(raw_path).resolve()
@@ -1103,7 +1356,11 @@ def api_open_project_folder(req: OpenFolderRequest | None = None):
         latest_link = root / "latest"
         target = latest_link.resolve() if latest_link.exists() else root
 
-    allowed = (target.is_relative_to(root) or target.is_relative_to(music_root))
+    allowed = (
+        target.is_relative_to(root)
+        or target.is_relative_to(music_root)
+        or target.is_relative_to(images_root)
+    )
     if not allowed or not target.is_dir():
         raise HTTPException(status_code=400, detail="Folder not permitted or not found")
 

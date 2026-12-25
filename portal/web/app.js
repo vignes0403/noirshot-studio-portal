@@ -179,14 +179,18 @@ $("btn-refresh-jobs").onclick = loadJobs;
 // Workflows
 $("btn-submit-a").onclick = async () => {
   const script_lines = $("wa-script").value.split("\n").map((s) => s.trim()).filter(Boolean);
-  const still_prompts = $("wa-prompts").value.split("\n").map((s) => s.trim()).filter(Boolean);
+  if (!script_lines.length) {
+    $("wa-msg").textContent = "ERR: Enter at least one voice script line.";
+    return;
+  }
   try {
     const j = await api("/jobs", {
       method: "POST",
       body: JSON.stringify({
-        workflow: "script_to_assets", project_slug: $("wa-slug").value.trim(),
+        workflow: "script_to_assets",
+        project_slug: $("wa-slug").value.trim() || "noirshot-cut",
         require_approval: $("wa-appr").checked,
-        payload: { script_lines, still_prompts, image_model: $("wa-model").value, width: +$("wa-w").value, height: +$("wa-h").value, steps: +$("wa-steps").value, cfg_scale: 1.0 },
+        payload: { script_lines },
       }),
     });
     $("wa-msg").textContent = `QUEUED: ${j.id} (${j.status})`;
@@ -597,11 +601,6 @@ if ($("btn-copy-handoff")) {
     "ai-prompt": "btn-run-ai",
     "wa-slug": "btn-submit-a",
     "wa-script": "btn-submit-a",
-    "wa-prompts": "btn-submit-a",
-    "wa-w": "btn-submit-a",
-    "wa-h": "btn-submit-a",
-    "wa-steps": "btn-submit-a",
-    "wa-cfg": "btn-submit-a",
     "wb-slug": "btn-submit-b",
     "wb-media": "btn-submit-b",
     "wd-slug": "btn-submit-d",
@@ -1218,7 +1217,7 @@ if ($("btn-submit-d")) {
           project_slug: $("wd-slug").value.trim() || "asset3d-build",
           require_approval: $("wd-appr").checked,
           payload: {
-            input_image: mode === "prompt" ? "" : $("wd-front").value.trim(),
+            input_image: $("wd-front").value.trim(),
             back_image: mode === "front_back" ? $("wd-back").value.trim() : "",
             prompt: $("wd-prompt").value.trim(),
             prop_sheet: mode === "prop_sheet",
@@ -1252,9 +1251,10 @@ if ($("btn-submit-d")) {
 // === CREATE STUDIO SUB-TABS ===
 function friendlyWorkflow(wf) {
   const map = {
-    script_to_assets: "Voice & Images",
+    script_to_assets: "Voice (TTS)",
     tamil_video_to_dub: "Tamil → English Dub",
-    text_or_image_to_video: "Video Generator",
+    image_batch: "Image Batch (FLUX 3)",
+    image_edit: "Image Edit (FLUX 3)",
     image_or_prompt_to_3d: "3D Models",
     music: "Music & Riffs",
     music_master: "Music Master (Matchering)",
@@ -1274,6 +1274,7 @@ function friendlyWorkflow(wf) {
     tabs.forEach((b) => b.classList.toggle("active", b.dataset.gen === key));
     panes.forEach((p) => p.classList.toggle("active", p.id === `gen-pane-${key}`));
     try { localStorage.setItem("noirshot_create_subtab", key); } catch (_) {}
+    if (key === "image" && typeof refreshImageStudio === "function") refreshImageStudio();
     if (key === "3d" && typeof refresh3DStatus === "function") refresh3DStatus();
     if (key === "music") {
       if (typeof refreshComfyStatus === "function") refreshComfyStatus();
@@ -1293,25 +1294,8 @@ function friendlyWorkflow(wf) {
 })();
 
 
-// === AUTO-POPULATE MODEL DEFAULTS (IMAGES / VIDEO / 3D) ===
+// === AUTO-POPULATE MODEL DEFAULTS (3D) ===
 (() => {
-  const IMAGE_DEFAULTS = {
-    "Z-Image Turbo (Fast)": {
-      w: 1024, h: 1024, steps: 8, cfg: 1.0,
-      note: "Z-Image Turbo: 1024×1024 · 8 steps · Guidance 1.0 (fast baseline; higher steps/CFG can oversaturate).",
-    },
-    "Qwen Image 2.1 Turbo (Quality)": {
-      w: 1536, h: 1536, steps: 8, cfg: 1.0,
-      note: "Qwen Image 2.1 Turbo: 1536×1536 (16 GB VRAM sweet spot for native 2K) · fixed 8-step schedule · Guidance 1.0.",
-    },
-    "Keep Current SD.Next Model": {
-      keepSize: true, steps: 8, cfg: 1.0,
-      note: "Uses whichever checkpoint is already loaded in SD.Next without switching weights.",
-    },
-  };
-
-  
-
   const MODE_3D_DEFAULTS = {
     single: {
       faces: "20000", tex: "1024", rig: null, bg: true, pm: true,
@@ -1325,50 +1309,7 @@ function friendlyWorkflow(wf) {
       faces: "5000", tex: "1024", rig: "none", bg: true, pm: true,
       note: "3×3 Prop Sheet: Auto-set to 5k faces per prop & Static Model (no rig) for clean multi-LOD splitting.",
     },
-    prompt: {
-      faces: "20000", tex: "1024", rig: null, bg: true, pm: true,
-      note: "Text-to-3D: Generates a clean white-background front picture via SD.Next first, then converts it to a 20k-face GLB.",
-    },
   };
-
-  function applyImagePreset(resetSizePreset) {
-    const sel = $("wa-model");
-    if (!sel) return;
-    const d = IMAGE_DEFAULTS[sel.value] || IMAGE_DEFAULTS["Z-Image Turbo (Fast)"];
-    if ($("wa-steps")) $("wa-steps").value = d.steps;
-    if ($("wa-cfg")) $("wa-cfg").value = d.cfg;
-    const sp = $("wa-size-preset");
-    if (resetSizePreset && sp) sp.value = "auto";
-    if (!d.keepSize && (!sp || sp.value === "auto")) {
-      if ($("wa-w")) $("wa-w").value = d.w;
-      if ($("wa-h")) $("wa-h").value = d.h;
-    }
-    if ($("wa-preset-note")) $("wa-preset-note").textContent = d.note;
-  }
-
-  if ($("wa-model")) {
-    $("wa-model").addEventListener("change", () => applyImagePreset(true));
-    applyImagePreset(false);
-  }
-
-  if ($("wa-size-preset")) {
-    $("wa-size-preset").addEventListener("change", () => {
-      const val = $("wa-size-preset").value;
-      if (val === "auto") {
-        applyImagePreset(false);
-        return;
-      }
-      const [w, h] = val.split("x").map(Number);
-      if (w && h) {
-        if ($("wa-w")) $("wa-w").value = w;
-        if ($("wa-h")) $("wa-h").value = h;
-      }
-    });
-  }
-
-  
-
-  
 
   function apply3DPreset() {
     const sel = $("wd-mode");
@@ -1437,9 +1378,10 @@ function friendlyWorkflow(wf) {
   // 3. Workflow Mode Tag Helpers
   function wfBadge(wf) {
     const map = {
-      script_to_assets: ["Voice & Images", "wf-voice"],
+      script_to_assets: ["Voice (TTS)", "wf-voice"],
       tamil_video_to_dub: ["Tamil → English Dub", "wf-dub"],
-      text_or_image_to_video: ["Video Generator", "wf-video"],
+      image_batch: ["Image Batch (FLUX 3)", "wf-voice"],
+      image_edit: ["Image Edit (FLUX 3)", "wf-voice"],
       image_or_prompt_to_3d: ["3D Models", "wf-3d"],
       music: ["Music & Riffs", "wf-music"],
     };
@@ -1857,26 +1799,23 @@ function friendlyWorkflow(wf) {
 (() => {
   const PROFILES = {
     speed: {
-      summary: "Speed — Lowest processing time & smallest files (1024px Z-Image · 480p 3s WAN 5B CRF 23 · 5k 3D · Subtitles-only dub · 48 kHz BF16 Flow B)",
-      imgModel: "Z-Image Turbo (Fast)", imgSize: "1024x1024", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
+      summary: "Speed — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1024px) · 3D (5k fast) · Subtitles-only dub · Flow B Music",
+      imgSize: "1024x1024", imgUpsampler: false,
       dubVoice: false,
-      vidModel: "WAN 2.2 5B T2V", vidAspect: "832x480", vidFrames: "73", vidSteps: 18, vidCfg: 5.0, vidCrf: "crf=23",
       d3Cleanup: "fast", d3Faces: "5000", d3Res: "1024", d3Tex: "512",
       chatModel: "",
     },
     balanced: {
-      summary: "Balanced — Overall efficiency for daily production (1024px Z-Image · 720p 3s WAN 5B CRF 19 · 20k 3D · Full Dub · 48 kHz BF16 Flow B)",
-      imgModel: "Z-Image Turbo (Fast)", imgSize: "auto", imgW: 1024, imgH: 1024, imgSteps: 8, imgCfg: 1.0,
+      summary: "Balanced — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1024px + upsampler) · 3D (20k auto) · Full Dub · Flow B Music",
+      imgSize: "1024x1024", imgUpsampler: true,
       dubVoice: true,
-      vidModel: "WAN 2.2 5B T2V", vidAspect: "1280x704", vidFrames: "73", vidSteps: 25, vidCfg: 5.0, vidCrf: "crf=19",
       d3Cleanup: "auto", d3Faces: "20000", d3Res: "1024", d3Tex: "1024",
       chatModel: "",
     },
     performance: {
-      summary: "Performance — Maximum visual quality & detail (1536px Qwen 2.1 · 720p 5s WAN A14B CRF 16 · 50k/2K 3D · Local Chat Idle · 48 kHz BF16 Flow B)",
-      imgModel: "Qwen Image 2.1 Turbo (Quality)", imgSize: "auto", imgW: 1536, imgH: 1536, imgSteps: 8, imgCfg: 1.0,
+      summary: "Performance — Qwen3-TTS · FLUX 3 Klein (ComfyUI, 1280×720 + upsampler) · 3D (50k/2K rebuild) · Full Dub · Flow B Music",
+      imgSize: "1280x720", imgUpsampler: true,
       dubVoice: true,
-      vidModel: "WAN 2.2 A14B SDNQ T2V", vidAspect: "1280x704", vidFrames: "121", vidSteps: 30, vidCfg: 3.5, vidCrf: "crf=16",
       d3Cleanup: "rebuild", d3Faces: "50000", d3Res: "1536", d3Tex: "2048",
       chatModel: "",
     },
@@ -1885,34 +1824,20 @@ function friendlyWorkflow(wf) {
   function applyStudioProfile(key) {
     const p = PROFILES[key] || PROFILES.balanced;
     window.__nsStudioProfile = key;
-    window.__nsVideoCrf = p.vidCrf;
 
     document.querySelectorAll("#studio-profile-bar .prof-btn").forEach((b) => {
       b.classList.toggle("active", b.dataset.profile === key);
     });
     if ($("profile-summary")) $("profile-summary").textContent = p.summary;
 
-    // 1. Voice & Images
-    if ($("wa-model")) {
-      $("wa-model").value = p.imgModel;
-      $("wa-model").dispatchEvent(new Event("change"));
-    }
-    if ($("wa-size-preset")) $("wa-size-preset").value = p.imgSize;
-    if ($("wa-w")) $("wa-w").value = p.imgW;
-    if ($("wa-h")) $("wa-h").value = p.imgH;
-    if ($("wa-steps")) $("wa-steps").value = p.imgSteps;
-    if ($("wa-cfg")) $("wa-cfg").value = p.imgCfg;
+    // 1. Image Studio defaults
+    if ($("ib-size")) $("ib-size").value = p.imgSize;
+    if ($("ib-upsampler")) $("ib-upsampler").checked = p.imgUpsampler;
 
     // 2. Tamil -> English Dub
     if ($("wb-dub")) $("wb-dub").checked = p.dubVoice;
 
-    // 3. Video Generator
-    if ($("wc-model")) {
-    }
-    if ($("wc-preset-note")) {
-    }
-
-    // 4. 3D Models
+    // 3. 3D Models
     if ($("wd-cleanup")) $("wd-cleanup").value = p.d3Cleanup;
     if ($("wd-faces")) $("wd-faces").value = p.d3Faces;
     if ($("wd-res")) $("wd-res").value = p.d3Res;
@@ -2774,3 +2699,398 @@ async function syncLocalLlmIdleState() {
   }
 }
 syncLocalLlmIdleState();
+
+
+// === PASS 4B: IMAGE STUDIO (DATASETS, LORAS, FLUX 3 KLEIN BATCH & EDIT) ===
+(() => {
+  if (!$("gen-pane-image")) return;
+
+  async function pollImageJob(job, msgEl, label) {
+    let cur = job;
+    for (let i = 0; i < 600; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      cur = await api(`/jobs/${job.id}`);
+      if (cur.status === "completed") return cur;
+      if (cur.status === "failed" || cur.status === "cancelled" || cur.status === "rejected") {
+        throw new Error(cur.error || `${label} ${cur.status}`);
+      }
+      if (msgEl) msgEl.textContent = `${label} (${cur.id}): ${cur.status}...`;
+    }
+    throw new Error(`${label} timed out while polling`);
+  }
+
+  function parsePresetSize(val) {
+    const parts = String(val || "1024x1024").split("x").map(Number);
+    return (parts[0] && parts[1]) ? [parts[0], parts[1]] : [1024, 1024];
+  }
+
+  function fillLoraSelect(selId, items) {
+    const sel = $(selId);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">None</option>` +
+      items.map((l) => `<option value="${esc(l.name)}">${esc(l.name)} (${l.size_mb} MB)</option>`).join("");
+    if (items.some((l) => l.name === prev)) sel.value = prev;
+  }
+
+  async function refreshImageTopStatus() {
+    let comfyTxt = "ComfyUI offline";
+    try {
+      const s = await api("/comfyui/status");
+      const badge = $("img-comfy-badge");
+      if (badge) {
+        badge.textContent = s.online ? "ONLINE :8188" : "STANDBY";
+        badge.classList.toggle("ok", !!s.online);
+      }
+      const vram = s.gpu_vram_used_mb != null ? `VRAM ${(s.gpu_vram_used_mb / 1024).toFixed(2)} GiB` : "VRAM n/a";
+      comfyTxt = s.online ? `ComfyUI v${s.version || "?"} online · ${vram}` : `ComfyUI standby · ${vram}`;
+    } catch (_) {}
+
+    let trainerTxt = "Trainer: Not installed yet";
+    try {
+      const t = await api("/trainer/status");
+      const tb = $("img-trainer-badge");
+      const btn = $("btn-trainer-launch");
+      if (t.installed) {
+        if (tb) tb.textContent = t.online ? "Trainer ONLINE :8888" : "Trainer Ready";
+        if (btn) { btn.disabled = false; btn.title = "Launch Unsloth Studio (:8888)"; }
+        trainerTxt = t.online ? "Trainer online (:8888)" : "Trainer installed (standby)";
+      } else {
+        if (tb) tb.textContent = "Not installed yet";
+        if (btn) { btn.disabled = true; btn.title = "Unsloth Studio not installed yet"; }
+        trainerTxt = "Trainer: Not installed yet";
+      }
+    } catch (_) {}
+
+    if ($("img-status-line")) $("img-status-line").textContent = `${comfyTxt} · ${trainerTxt}`;
+  }
+
+  async function refreshImageLoras() {
+    try {
+      const res = await api("/images/loras");
+      const items = res.items || [];
+      if ($("img-lora-count")) $("img-lora-count").textContent = `${items.length} LoRA${items.length === 1 ? "" : "s"}`;
+      fillLoraSelect("ib-lora", items);
+      fillLoraSelect("ie-lora", items);
+      const box = $("img-loras-list");
+      if (box) {
+        box.innerHTML = items.length
+          ? items.map((l) => `<span class="chip" style="margin-right:6px">${esc(l.name)} · ${l.size_mb} MB</span>`).join("")
+          : `<span class="muted">None installed yet — drop trained <code>.safetensors</code> files into <code>Shared1/AI_Models/ComfyUI/loras/</code>.</span>`;
+      }
+    } catch (e) {
+      if ($("img-loras-list")) $("img-loras-list").textContent = `ERR: ${e.message}`;
+    }
+  }
+
+  async function loadDatasetDetail(name) {
+    const sum = $("ds-summary");
+    const box = $("ds-items");
+    if (!name) {
+      if (sum) sum.textContent = "0 images · 0 captioned · 0 missing (recommended: 10–50 images per LoRA).";
+      if (box) box.innerHTML = "";
+      return;
+    }
+    try {
+      const ds = await api(`/images/datasets/${encodeURIComponent(name)}`);
+      if (sum) {
+        const rec = ds.images < 10 ? "below recommended 10–50" : (ds.images > 50 ? "above recommended 10–50" : "within recommended 10–50");
+        sum.textContent = `${ds.images} image${ds.images === 1 ? "" : "s"} · ${ds.captioned} captioned · ${ds.missing_captions} missing (${rec}).`;
+      }
+      if (!box) return;
+      if (!ds.items || !ds.items.length) {
+        box.innerHTML = `<div class="muted">Dataset is empty — upload training images above.</div>`;
+        return;
+      }
+      box.innerHTML = ds.items.map((it) => `
+        <div style="display:flex;gap:10px;align-items:flex-start;padding:8px;border:1px solid rgba(255,255,255,0.08);border-radius:6px;margin-bottom:6px">
+          <img src="${esc(it.url)}" alt="${esc(it.filename)}" style="width:64px;height:64px;object-fit:cover;border-radius:4px;flex-shrink:0" />
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;justify-content:space-between;gap:8px;align-items:center;margin-bottom:4px">
+              <strong style="font-size:0.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(it.filename)}</strong>
+              <span class="chip" style="font-size:0.62rem">${it.has_caption ? "CAPTIONED" : "MISSING"}</span>
+            </div>
+            <div class="row-inline" style="gap:6px">
+              <input class="inp ds-cap-inp" data-file="${esc(it.filename)}" value="${esc(it.caption)}" placeholder="Describe subject/style for LoRA training..." style="flex:1" />
+              <button class="btn ds-cap-save" data-file="${esc(it.filename)}" type="button">Save Caption</button>
+            </div>
+          </div>
+        </div>
+      `).join("");
+      box.querySelectorAll(".ds-cap-save").forEach((btn) => {
+        btn.onclick = async () => {
+          const fn = btn.dataset.file;
+          const inp = Array.from(box.querySelectorAll(".ds-cap-inp")).find((x) => x.dataset.file === fn);
+          const cap = inp ? inp.value : "";
+          btn.disabled = true;
+          try {
+            await api(`/images/datasets/${encodeURIComponent(name)}/caption`, {
+              method: "POST",
+              body: JSON.stringify({ filename: fn, caption: cap }),
+            });
+            if ($("ds-msg")) $("ds-msg").textContent = `Saved caption for ${fn}`;
+            await loadDatasetDetail(name);
+          } catch (e) {
+            if ($("ds-msg")) $("ds-msg").textContent = `ERR: ${e.message}`;
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      });
+    } catch (e) {
+      if ($("ds-msg")) $("ds-msg").textContent = `ERR: ${e.message}`;
+    }
+  }
+
+  async function refreshDatasets(selectName) {
+    const sel = $("ds-select");
+    if (!sel) return;
+    try {
+      const res = await api("/images/datasets");
+      const items = res.items || [];
+      const prev = selectName || sel.value;
+      if (!items.length) {
+        sel.innerHTML = `<option value="">No datasets yet — create one</option>`;
+        await loadDatasetDetail("");
+        return;
+      }
+      sel.innerHTML = items.map((d) => `<option value="${esc(d.name)}">${esc(d.name)} (${d.images} img, ${d.captioned} cap)</option>`).join("");
+      const active = items.some((d) => d.name === prev) ? prev : items[0].name;
+      sel.value = active;
+      await loadDatasetDetail(active);
+    } catch (e) {
+      if ($("ds-msg")) $("ds-msg").textContent = `ERR: ${e.message}`;
+    }
+  }
+
+  async function refreshImageGallery() {
+    const grid = $("img-gallery");
+    if (!grid) return;
+    try {
+      const res = await api("/images/library?limit=24");
+      const items = res.items || [];
+      if (!items.length) {
+        grid.innerHTML = `<div class="muted">No generated or edited images yet.</div>`;
+        return;
+      }
+      grid.innerHTML = items.map((it) => `
+        <div style="border:1px solid rgba(255,255,255,0.08);border-radius:6px;overflow:hidden;background:rgba(0,0,0,0.22)">
+          <a href="${esc(it.url)}" target="_blank" rel="noopener">
+            <img src="${esc(it.url)}" alt="${esc(it.name)}" style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block" />
+          </a>
+          <div style="padding:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:4px">
+              <span class="chip" style="font-size:0.6rem">${esc(it.tag)}</span>
+              <span class="muted" style="font-size:0.62rem">${it.size_mb} MB</span>
+            </div>
+            <div class="muted" style="font-size:0.66rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:3px" title="${esc(it.name)}">${esc(it.name)}</div>
+          </div>
+        </div>
+      `).join("");
+    } catch (e) {
+      grid.innerHTML = `<div class="muted">ERR: ${esc(e.message)}</div>`;
+    }
+  }
+
+  window.refreshImageStudio = () => Promise.all([
+    refreshImageTopStatus(),
+    refreshImageLoras(),
+    refreshDatasets(),
+    refreshImageGallery(),
+  ]);
+
+  if ($("ib-lora-strength")) $("ib-lora-strength").oninput = () => { if ($("ib-lora-val")) $("ib-lora-val").textContent = $("ib-lora-strength").value; };
+  if ($("ie-lora-strength")) $("ie-lora-strength").oninput = () => { if ($("ie-lora-val")) $("ie-lora-val").textContent = $("ie-lora-strength").value; };
+
+  if ($("btn-img-refresh-all")) $("btn-img-refresh-all").onclick = () => window.refreshImageStudio();
+  if ($("btn-img-refresh-loras")) $("btn-img-refresh-loras").onclick = () => refreshImageLoras();
+  if ($("btn-img-refresh-gallery")) $("btn-img-refresh-gallery").onclick = () => refreshImageGallery();
+
+  if ($("btn-img-launch-comfy")) {
+    $("btn-img-launch-comfy").onclick = async () => {
+      $("btn-img-launch-comfy").disabled = true;
+      $("img-top-msg").textContent = "Freeing VRAM and launching ComfyUI (:8188)...";
+      try {
+        const s = await api("/comfyui/launch", { method: "POST" });
+        $("img-top-msg").textContent = s.online ? "ComfyUI online (:8188)." : "ComfyUI launch requested.";
+      } catch (e) { $("img-top-msg").textContent = `ERR: ${e.message}`; }
+      finally { $("btn-img-launch-comfy").disabled = false; refreshImageTopStatus(); }
+    };
+  }
+  if ($("btn-img-free-comfy")) {
+    $("btn-img-free-comfy").onclick = async () => {
+      $("btn-img-free-comfy").disabled = true;
+      $("img-top-msg").textContent = "Unloading ComfyUI models...";
+      try {
+        const r = await api("/comfyui/free-vram", { method: "POST" });
+        $("img-top-msg").textContent = r.ok ? "ComfyUI VRAM freed." : (r.reason || "ComfyUI offline.");
+      } catch (e) { $("img-top-msg").textContent = `ERR: ${e.message}`; }
+      finally { $("btn-img-free-comfy").disabled = false; refreshImageTopStatus(); }
+    };
+  }
+  if ($("btn-img-stop-comfy")) {
+    $("btn-img-stop-comfy").onclick = async () => {
+      $("btn-img-stop-comfy").disabled = true;
+      $("img-top-msg").textContent = "Stopping ComfyUI (:8188)...";
+      try {
+        await api("/comfyui/stop", { method: "POST" });
+        $("img-top-msg").textContent = "ComfyUI stopped.";
+      } catch (e) { $("img-top-msg").textContent = `ERR: ${e.message}`; }
+      finally { $("btn-img-stop-comfy").disabled = false; refreshImageTopStatus(); }
+    };
+  }
+
+  if ($("btn-trainer-launch")) {
+    $("btn-trainer-launch").onclick = async () => {
+      try {
+        await api("/trainer/launch", { method: "POST" });
+        $("ds-msg").textContent = "Trainer launched (:8888).";
+        refreshImageTopStatus();
+      } catch (e) { $("ds-msg").textContent = `ERR: ${e.message}`; }
+    };
+  }
+
+  if ($("ds-select")) $("ds-select").onchange = () => loadDatasetDetail($("ds-select").value);
+  if ($("btn-ds-create")) {
+    $("btn-ds-create").onclick = async () => {
+      const name = ($("ds-new-name").value || "").trim();
+      if (!name) { $("ds-msg").textContent = "ERR: Enter a dataset name."; return; }
+      try {
+        const ds = await api("/images/datasets", { method: "POST", body: JSON.stringify({ name }) });
+        $("ds-new-name").value = "";
+        $("ds-msg").textContent = `Created dataset: ${ds.name}`;
+        await refreshDatasets(ds.name);
+      } catch (e) { $("ds-msg").textContent = `ERR: ${e.message}`; }
+    };
+  }
+  if ($("btn-ds-upload")) {
+    $("btn-ds-upload").onclick = async () => {
+      const dsName = ($("ds-select").value || "").trim();
+      const files = $("ds-upload-files")?.files;
+      if (!dsName) { $("ds-msg").textContent = "ERR: Create or select a dataset first."; return; }
+      if (!files || !files.length) { $("ds-msg").textContent = "ERR: Choose image file(s) to upload."; return; }
+      const fd = new FormData();
+      Array.from(files).forEach((f) => fd.append("files", f));
+      $("btn-ds-upload").disabled = true;
+      try {
+        const r = await fetch(`/images/datasets/${encodeURIComponent(dsName)}/upload`, { method: "POST", body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        $("ds-upload-files").value = "";
+        $("ds-msg").textContent = `Uploaded ${(d.uploaded || []).length} image(s) to ${dsName}`;
+        await refreshDatasets(dsName);
+      } catch (e) { $("ds-msg").textContent = `ERR: ${e.message}`; }
+      finally { $("btn-ds-upload").disabled = false; }
+    };
+  }
+  if ($("btn-img-open-ds-folder")) {
+    $("btn-img-open-ds-folder").onclick = () => {
+      const ds = ($("ds-select").value || "").trim();
+      const target = ds ? `/mnt/ai_data/outputs/images/datasets/${ds}` : "/mnt/ai_data/outputs/images/datasets";
+      window.openProjectFolder(target);
+    };
+  }
+  if ($("btn-img-open-gen-folder")) {
+    $("btn-img-open-gen-folder").onclick = () => window.openProjectFolder("/mnt/ai_data/outputs/images");
+  }
+
+  if ($("btn-ie-upload")) {
+    $("btn-ie-upload").onclick = async () => {
+      const file = $("ie-upload-file")?.files?.[0];
+      if (!file) { $("ie-msg").textContent = "ERR: Choose a source image first."; return; }
+      const fd = new FormData();
+      fd.append("file", file);
+      $("btn-ie-upload").disabled = true;
+      try {
+        const r = await fetch("/images/upload", { method: "POST", body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(d.detail || `HTTP ${r.status}`);
+        if ($("ie-input-path")) $("ie-input-path").value = d.rel_path || d.path;
+        $("ie-msg").textContent = `Staged: ${d.rel_path}`;
+      } catch (e) { $("ie-msg").textContent = `ERR: ${e.message}`; }
+      finally { $("btn-ie-upload").disabled = false; }
+    };
+  }
+
+  if ($("btn-img-batch")) {
+    $("btn-img-batch").onclick = async () => {
+      const prompts = ($("ib-prompts").value || "").split("\n").map((s) => s.trim()).filter(Boolean);
+      if (!prompts.length) { $("ib-msg").textContent = "ERR: Enter at least one prompt."; return; }
+      const [width, height] = parsePresetSize($("ib-size").value);
+      const loraName = $("ib-lora").value || "";
+      const btn = $("btn-img-batch");
+      btn.disabled = true;
+      $("ib-msg").textContent = "Queueing FLUX 3 batch...";
+      try {
+        const job = await api("/images/batch", {
+          method: "POST",
+          body: JSON.stringify({
+            prompts,
+            slug: ($("ib-slug").value || "flux3-batch").trim(),
+            variations: Number($("ib-variations").value || 1),
+            width, height,
+            seed: Number($("ib-seed").value ?? -1),
+            steps: 16,
+            upsampler: !!$("ib-upsampler").checked,
+            lora_name: loraName,
+            lora_strength: loraName ? Number($("ib-lora-strength").value || 0.8) : 0.0,
+          }),
+        });
+        $("ib-msg").textContent = `Queued ${job.id} (${job.status})...`;
+        const done = await pollImageJob(job, $("ib-msg"), "FLUX 3 Batch");
+        const count = done.result?.batch?.count ?? "?";
+        $("ib-msg").textContent = `DONE (${done.elapsed_s ?? "?"}s): ${count} PNG(s) saved.`;
+        refreshImageGallery();
+        refreshImageTopStatus();
+        if (typeof loadJobs === "function") loadJobs();
+      } catch (e) {
+        $("ib-msg").textContent = `ERR: ${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
+  if ($("btn-img-edit")) {
+    $("btn-img-edit").onclick = async () => {
+      const inputImage = ($("ie-input-path").value || "").trim();
+      const prompt = ($("ie-prompt").value || "").trim();
+      if (!inputImage || !prompt) { $("ie-msg").textContent = "ERR: Provide both a source image and edit prompt."; return; }
+      const [width, height] = parsePresetSize($("ie-size").value);
+      const loraName = $("ie-lora").value || "";
+      const btn = $("btn-img-edit");
+      btn.disabled = true;
+      $("ie-msg").textContent = "Queueing FLUX 3 edit...";
+      try {
+        const job = await api("/images/edit", {
+          method: "POST",
+          body: JSON.stringify({
+            input_image: inputImage,
+            prompt,
+            output_name: ($("ie-name").value || "flux3-edit").trim(),
+            width, height,
+            seed: Number($("ie-seed").value ?? -1),
+            steps: 16,
+            upsampler: !!$("ie-upsampler").checked,
+            lora_name: loraName,
+            lora_strength: loraName ? Number($("ie-lora-strength").value || 0.8) : 0.0,
+          }),
+        });
+        $("ie-msg").textContent = `Queued ${job.id} (${job.status})...`;
+        const done = await pollImageJob(job, $("ie-msg"), "FLUX 3 Edit");
+        $("ie-msg").textContent = `DONE (${done.elapsed_s ?? "?"}s): saved edit PNG.`;
+        refreshImageGallery();
+        refreshImageTopStatus();
+        if (typeof loadJobs === "function") loadJobs();
+      } catch (e) {
+        $("ie-msg").textContent = `ERR: ${e.message}`;
+      } finally {
+        btn.disabled = false;
+      }
+    };
+  }
+
+  if (document.getElementById("gen-pane-image")?.classList.contains("active")) {
+    window.refreshImageStudio();
+  }
+})();

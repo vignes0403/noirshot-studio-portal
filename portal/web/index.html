@@ -125,7 +125,8 @@
             <div class="kpi-tile kpi-modes">
               <span class="kpi-label">Quick Create</span>
               <div class="mode-jump-grid">
-                <button class="mode-pill m-voice" data-jump-gen="voice" type="button">Voice &amp; Img</button>
+                <button class="mode-pill m-voice" data-jump-gen="voice" type="button">Voice (TTS)</button>
+                <button class="mode-pill m-image" data-jump-gen="image" type="button">Image Studio</button>
                 <button class="mode-pill m-dub" data-jump-gen="dub" type="button">Tamil Dub</button>
                 <button class="mode-pill m-3d" data-jump-gen="3d" type="button">3D GLB</button>
                 <button class="mode-pill m-music" data-jump-gen="music" type="button">Music &amp; Riffs</button>
@@ -203,17 +204,20 @@
 
           <div class="gen-tabs" role="tablist" aria-label="Creation Tools">
             <button class="gen-tab active" data-gen="voice" type="button">
-              <span class="gen-tab-title">Voice &amp; Images</span>
-              <span class="gen-tab-sub">Script → Voice + Stills</span>
+              <span class="gen-tab-title">Voice</span>
+              <span class="gen-tab-sub">Script → Qwen3-TTS</span>
+            </button>
+            <button class="gen-tab" data-gen="image" type="button">
+              <span class="gen-tab-title">Image Studio</span>
+              <span class="gen-tab-sub">LoRA · FLUX 3 Klein</span>
             </button>
             <button class="gen-tab" data-gen="dub" type="button">
               <span class="gen-tab-title">Tamil → English Dub</span>
               <span class="gen-tab-sub">Subtitles + English Voice</span>
             </button>
-            
             <button class="gen-tab" data-gen="3d" type="button">
               <span class="gen-tab-title">3D Models</span>
-              <span class="gen-tab-sub">Image / Text → .GLB</span>
+              <span class="gen-tab-sub">Image → .GLB</span>
             </button>
             <button class="gen-tab" data-gen="music" type="button">
               <span class="gen-tab-title">Music &amp; Riffs</span>
@@ -223,39 +227,183 @@
 
           <div class="gen-pane active" id="gen-pane-voice">
             <div class="card">
-              <div class="card-title">Voice &amp; Images (From Text)</div>
-            <div class="gen-hint">Type sentences to generate cloned voice clips, image descriptions to generate pictures, or both together.</div>
+              <div class="card-title">Voice (Qwen3-TTS · -14 LUFS)</div>
+              <div class="gen-hint">Type narration lines to generate cloned voice clips (.wav) plus a loudness-normalized master (-14 LUFS). For images, use the dedicated <strong>Image Studio</strong> tab.</div>
               <label>Folder Name<input id="wa-slug" value="noirshot-cut" /></label>
-              <label>Image Style / Engine
-                <select id="wa-model">
-                  <option value="Z-Image Turbo (Fast)">Z-Image Turbo (Fast)</option>
-                  <option value="Qwen Image 2.1 Turbo (Quality)">Qwen Image 2.1 Turbo (Quality)</option>
-                  <option value="Keep Current SD.Next Model">Keep Current SD.Next Model</option>
-                </select>
-              </label>
-              <label>Voice Script (1 clip per line)<textarea id="wa-script" rows="4" placeholder="Welcome back to NOIRSHOT."></textarea></label>
-              <label>Image Prompts (1 image per line)<textarea id="wa-prompts" rows="3" placeholder="Dark obsidian AI desk, electric blue rim lighting, 8k product photography"></textarea></label>
-              <label>Quick Image Size
-                <select id="wa-size-preset">
-                  <option value="auto">Model Recommended Size</option>
-                  <option value="1024x1024">Square 1:1 (1024×1024 · Fast)</option>
-                  <option value="1536x1536">High-Res Square 1:1 (1536×1536 · Qwen 2.1)</option>
-                  <option value="1280x720">YouTube Wide 16:9 (1280×720)</option>
-                  <option value="1664x928">YouTube HD 16:9 (1664×928 · Qwen 2.1)</option>
-                  <option value="720x1280">Shorts / Reels 9:16 (720×1280)</option>
-                  <option value="928x1664">Shorts / Reels HD 9:16 (928×1664 · Qwen 2.1)</option>
-                </select>
-              </label>
-              <div class="row-4">
-                <label>Width<input id="wa-w" type="number" value="1024" /></label>
-                <label>Height<input id="wa-h" type="number" value="1024" /></label>
-                <label>Steps<input id="wa-steps" type="number" value="8" /></label>
-                <label>Guidance (CFG)<input id="wa-cfg" type="number" step="0.5" min="0" max="15" value="1.0" /></label>
-              </div>
-              <div class="preset-note" id="wa-preset-note">Auto-defaults loaded for selected image model.</div>
+              <label>Voice Script (1 clip per line)<textarea id="wa-script" rows="6" placeholder="Welcome back to NOIRSHOT."></textarea></label>
               <label class="chk"><input type="checkbox" id="wa-appr" checked /> Confirm Before Running</label>
-              <button class="btn primary full" id="btn-submit-a">Generate Voice &amp; Images</button>
+              <button class="btn primary full" id="btn-submit-a" type="button">Generate Voice Clips</button>
               <div class="status-msg" id="wa-msg"></div>
+            </div>
+          </div>
+
+          <div class="gen-pane" id="gen-pane-image">
+            <div class="card" style="margin-bottom:12px">
+              <div class="sec-head" style="margin-bottom:6px;flex-wrap:wrap;gap:8px">
+                <div class="row-inline" style="gap:8px;align-items:center;flex-wrap:wrap">
+                  <div class="card-title" style="margin:0">FLUX 3 Image Klein (:8188 · ComfyUI)</div>
+                  <span class="chip" id="img-comfy-badge">STANDBY</span>
+                  <span class="chip" id="img-lora-count">0 LoRAs</span>
+                  <span class="chip" id="img-trainer-badge">Not installed yet</span>
+                </div>
+                <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                  <button class="btn" id="btn-img-refresh-all" type="button">Refresh</button>
+                  <button class="btn primary" id="btn-img-launch-comfy" type="button">Launch</button>
+                  <button class="btn" id="btn-img-free-comfy" type="button">Free VRAM</button>
+                  <button class="btn" id="btn-img-stop-comfy" type="button">Stop</button>
+                </div>
+              </div>
+              <div class="muted" id="img-status-line">Checking ComfyUI (:8188), LoRAs, and Unsloth Studio trainer...</div>
+              <div class="status-msg" id="img-top-msg"></div>
+            </div>
+
+            <div class="card" style="margin-bottom:12px">
+              <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+                <div class="card-title" style="margin:0">1. LoRA Training &amp; Datasets (Primary Focus)</div>
+                <div class="row-inline" style="gap:6px;flex-wrap:wrap">
+                  <button class="btn" id="btn-img-refresh-loras" type="button">Refresh LoRAs</button>
+                  <button class="btn" id="btn-img-open-ds-folder" type="button">Open Folder</button>
+                  <button class="btn primary" id="btn-trainer-launch" type="button" disabled title="Unsloth Studio not installed yet">Launch Trainer (:8888)</button>
+                </div>
+              </div>
+              <div class="gen-hint">Train on FLUX 3 Klein Base (BF16/NF4) in isolated Unsloth Studio when ready; avoid training on Gemini outputs.</div>
+              <div class="grid-3" style="margin-top:8px">
+                <div>
+                  <label class="lbl">Active Dataset</label>
+                  <select class="inp" id="ds-select">
+                    <option value="">No datasets yet — create one</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="lbl">New Dataset Name</label>
+                  <div class="row-inline" style="gap:6px">
+                    <input class="inp" id="ds-new-name" placeholder="e.g. noir-character" style="flex:1" />
+                    <button class="btn" id="btn-ds-create" type="button">New Dataset</button>
+                  </div>
+                </div>
+                <div>
+                  <label class="lbl">Upload Training Images</label>
+                  <div class="row-inline" style="gap:6px">
+                    <input class="inp" id="ds-upload-files" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp" multiple style="flex:1" />
+                    <button class="btn" id="btn-ds-upload" type="button">Upload</button>
+                  </div>
+                </div>
+              </div>
+              <div class="muted" id="ds-summary" style="margin-top:8px">0 images · 0 captioned · 0 missing (recommended: 10–50 images per LoRA).</div>
+              <div class="status-msg" id="ds-msg"></div>
+              <div id="ds-items" style="margin-top:8px;max-height:320px;overflow-y:auto"></div>
+              <div style="margin-top:10px;border-top:1px solid rgba(255,255,255,0.08);padding-top:8px">
+                <div class="muted" style="margin-bottom:4px"><strong>Installed LoRAs (<code>Shared1/AI_Models/ComfyUI/loras/</code>)</strong></div>
+                <div id="img-loras-list" class="muted">None installed yet.</div>
+              </div>
+            </div>
+
+            <div class="split-2" style="margin-bottom:12px">
+              <div class="card">
+                <div class="card-title" style="margin:0 0 8px">2. Batch &amp; Backup Generation (Text → Image)</div>
+                <label class="lbl">Prompts (1 per line)</label>
+                <textarea class="inp" id="ib-prompts" rows="4" placeholder="Matte obsidian desk setup with electric blue rim light, studio photography"></textarea>
+                <div class="grid-3" style="margin-top:8px">
+                  <div>
+                    <label class="lbl">Batch Slug</label>
+                    <input class="inp" id="ib-slug" value="flux3-batch" />
+                  </div>
+                  <div>
+                    <label class="lbl">Variations (1–4)</label>
+                    <input class="inp" id="ib-variations" type="number" min="1" max="4" value="1" />
+                  </div>
+                  <div>
+                    <label class="lbl">Size Preset</label>
+                    <select class="inp" id="ib-size">
+                      <option value="1024x1024" selected>1024×1024 (1:1)</option>
+                      <option value="1280x720">1280×720 (16:9)</option>
+                      <option value="768x1344">768×1344 (9:16)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-3" style="margin-top:8px">
+                  <div>
+                    <label class="lbl">Seed (-1 random)</label>
+                    <input class="inp" id="ib-seed" type="number" value="-1" />
+                  </div>
+                  <div>
+                    <label class="lbl">LoRA</label>
+                    <select class="inp" id="ib-lora">
+                      <option value="">None</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="lbl">Strength (<span id="ib-lora-val">0.8</span>)</label>
+                    <input id="ib-lora-strength" type="range" min="0" max="1.5" step="0.05" value="0.8" style="width:100%" />
+                  </div>
+                </div>
+                <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <label class="chk"><input type="checkbox" id="ib-upsampler" checked /> Prompt Upsampler (w4a8)</label>
+                  <button class="btn primary" id="btn-img-batch" type="button">Queue Batch</button>
+                </div>
+                <div class="status-msg" id="ib-msg"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-title" style="margin:0 0 8px">3. Quick Image Edit (Backup / LoRA Restyle)</div>
+                <label class="lbl">Upload Source Image</label>
+                <div class="row-inline" style="gap:6px">
+                  <input class="inp" id="ie-upload-file" type="file" accept=".png,.jpg,.jpeg,.webp,.bmp" style="flex:1" />
+                  <button class="btn" id="btn-ie-upload" type="button">Stage</button>
+                </div>
+                <label class="lbl" style="margin-top:6px">Source Image Path (inside <code>outputs/images/</code>)</label>
+                <input class="inp" id="ie-input-path" placeholder="edits/_inputs/...png or generated/...png" />
+                <label class="lbl" style="margin-top:6px">Edit Prompt</label>
+                <textarea class="inp" id="ie-prompt" rows="3" placeholder="Change lighting to moody cyan-and-amber studio lighting. Keep everything else unchanged."></textarea>
+                <div class="grid-3" style="margin-top:8px">
+                  <div>
+                    <label class="lbl">Output Name</label>
+                    <input class="inp" id="ie-name" value="flux3-edit" />
+                  </div>
+                  <div>
+                    <label class="lbl">Size Preset</label>
+                    <select class="inp" id="ie-size">
+                      <option value="1024x1024" selected>1024×1024 (1:1)</option>
+                      <option value="1280x720">1280×720 (16:9)</option>
+                      <option value="768x1344">768×1344 (9:16)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="lbl">Seed (-1 random)</label>
+                    <input class="inp" id="ie-seed" type="number" value="-1" />
+                  </div>
+                </div>
+                <div class="grid-2" style="margin-top:8px">
+                  <div>
+                    <label class="lbl">LoRA</label>
+                    <select class="inp" id="ie-lora">
+                      <option value="">None</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="lbl">Strength (<span id="ie-lora-val">0.8</span>)</label>
+                    <input id="ie-lora-strength" type="range" min="0" max="1.5" step="0.05" value="0.8" style="width:100%" />
+                  </div>
+                </div>
+                <div class="row-inline" style="margin-top:10px;justify-content:space-between;flex-wrap:wrap;gap:8px">
+                  <label class="chk"><input type="checkbox" id="ie-upsampler" checked /> Prompt Upsampler (w4a8)</label>
+                  <button class="btn primary" id="btn-img-edit" type="button">Edit Image</button>
+                </div>
+                <div class="status-msg" id="ie-msg"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="sec-head" style="margin-bottom:8px;flex-wrap:wrap;gap:8px">
+                <div class="card-title" style="margin:0">Recent Outputs Gallery (BATCH / EDIT)</div>
+                <div class="row-inline" style="gap:6px">
+                  <button class="btn" id="btn-img-refresh-gallery" type="button">Refresh</button>
+                  <button class="btn" id="btn-img-open-gen-folder" type="button">Open Folder</button>
+                </div>
+              </div>
+              <div id="img-gallery" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px">
+                <div class="muted">No generated or edited images yet.</div>
+              </div>
             </div>
           </div>
 
@@ -302,7 +450,6 @@
                   <option value="single">From 1 Front Picture</option>
                   <option value="front_back">From Front + Back Pictures</option>
                   <option value="prop_sheet">From a 3×3 Grid of Props</option>
-                  <option value="prompt">From a Text Description</option>
                 </select>
               </div>
               <div>
@@ -795,13 +942,12 @@
 
           <div class="split-2">
             <div class="card">
-              <div class="card-title">1. VOICE &amp; IMAGES (FROM TEXT)</div>
+              <div class="card-title">1. VOICE &amp; IMAGE STUDIO</div>
               <ul class="guide-list">
-                <li><strong>Voice Script (1 line = 1 audio clip):</strong> Each line becomes a separate <code>.wav</code> file plus one loudness-normalized master (<code>-14 LUFS</code>) ready for Kdenlive.</li>
-                <li><strong>Image Descriptions (1 line = 1 picture):</strong> Leave Voice blank if you only want pictures, or leave Images blank if you only want voice.</li>
-                <li><strong>Z-Image Turbo (Fast):</strong> Best everyday model. Auto-sets <code>1024×1024</code>, <code>8 steps</code>, <code>Guidance 1.0</code>. Fast drafts and clean text.</li>
-                <li><strong>Qwen Image 2.1 Turbo (Quality):</strong> Best for sharper textures, lighting, and typography. Auto-sets <code>1536×1536</code>, <code>8 steps</code>, <code>Guidance 1.0</code>.</li>
-                <li><strong>Rule of thumb:</strong> Keep <strong>Steps at 8</strong> and <strong>Guidance at 1.0</strong> on both Turbo models—raising them makes images slower and over-saturated.</li>
+                <li><strong>Voice (1 line = 1 audio clip):</strong> Each line becomes a separate <code>.wav</code> file plus one loudness-normalized master (<code>-14 LUFS</code>) ready for Kdenlive.</li>
+                <li><strong>Image Studio — LoRA &amp; Datasets (Primary):</strong> Organize training images + paired <code>.txt</code> captions (10–50 recommended) for Unsloth Studio training on FLUX 3 Klein Base.</li>
+                <li><strong>Image Studio — FLUX 3 Image Klein (ComfyUI :8188):</strong> Runs Distilled INT8 (<code>16 steps</code>, CFG <code>1.0</code>, <code>euler/simple</code>) with the optional <code>w4a8</code> prompt upsampler and trained LoRAs.</li>
+                <li><strong>15-min Auto-Idle:</strong> ComfyUI stays warm between batches/edits and stops automatically after 15 minutes of inactivity.</li>
               </ul>
             </div>
 
@@ -819,7 +965,7 @@
               <div class="card-title">3. 3D MODELS (.GLB EXPORT)</div>
               <ul class="guide-list">
                 <li><strong>From 1 Front Picture (Recommended):</strong> Use a centered, clear front photo. Background removal and Blender cleanup run automatically.</li>
-                <li><strong>From a Text Description:</strong> Generates a clean white-background front picture via SD.Next first, then builds the 3D model.</li>
+                <li><strong>From Front + Back Pictures:</strong> Uses multi-view if downloaded, otherwise falls back cleanly to single front view.</li>
                 <li><strong>From a 3×3 Grid of Props:</strong> Auto-switches to <code>5k faces</code> and <code>Static Model</code>, splitting the sheet into game-ready LOD props.</li>
                 <li><strong>Mesh Detail:</strong> <code>5k</code> = small props · <code>20k</code> = standard game/video character · <code>50k</code> = hero close-up.</li>
                 <li><strong>Open Full 3D Studio:</strong> Launches interactive AssetFurnace (<code>:8777</code>) after clearing VRAM for manual spot-fixes or visual inspection.</li>
@@ -835,21 +981,21 @@
               <tr>
                 <td><strong style="color:#34d399">⚡ Speed</strong></td>
                 <td>Fast drafts, prompt testing, smallest disk footprint</td>
-                <td>Z-Image Turbo · 1024px · 8 steps</td>
+                <td>FLUX 3 Klein · 1024px · 16 steps</td>
                 <td>1024 res · 5k faces · 512px tex · Fast</td>
                 <td>Idle (No Local LLM)</td>
               </tr>
               <tr>
                 <td><strong style="color:#60a5fa">⚖ Balanced</strong></td>
                 <td>Everyday YouTube/Shorts production (recommended)</td>
-                <td>Z-Image Turbo · 1024px · 8 steps</td>
+                <td>FLUX 3 Klein · 1024px · 16 steps</td>
                 <td>1024 res · 20k faces · 1024px tex · Auto</td>
                 <td>Idle (No Local LLM)</td>
               </tr>
               <tr>
                 <td><strong style="color:#c084fc">✦ Performance</strong></td>
-                <td>Hero thumbnails, showcase 3D assets, deep reasoning</td>
-                <td>Qwen 2.1 Turbo · 1536px · 8 steps</td>
+                <td>Hero thumbnails, showcase 3D assets, LoRA restyles</td>
+                <td>FLUX 3 Klein · 1280×720 / 1024px · Upsampler ON</td>
                 <td>1536 res · 50k faces · 2048px tex · Rebuild</td>
                 <td>Idle (No Local LLM)</td>
               </tr>
@@ -865,7 +1011,7 @@
               <tr><td><strong>Guidance (CFG)</strong></td><td>How strictly the AI follows your text prompt</td><td>Keep <code>1.0</code> for Turbo images.</td></tr>
               <tr><td><strong>Seed</strong></td><td>Starting random pattern number</td><td>Keep <code>42</code> to compare two models fairly; change it to get a different variation.</td></tr>
               <tr><td><strong>Confirm Before Running</strong></td><td>Holds the job in Tab 01 at 0 VRAM until you click Approve</td><td>Keep checked so you never interrupt an active render or Ollama chat.</td></tr>
-              <tr><td><strong>Clear VRAM (Top Bar)</strong></td><td>Unloads Ollama, SD.Next, Voice, and 3D cleanly to 0 VRAM</td><td>Click anytime VRAM in the top bar looks high before starting a new job.</td></tr>
+              <tr><td><strong>Clear VRAM (Top Bar)</strong></td><td>Unloads Ollama, ComfyUI, Voice, ACE Music, and 3D cleanly to 0 VRAM</td><td>Click anytime VRAM in the top bar looks high before starting a new job.</td></tr>
             </table>
           </div>
         </section>

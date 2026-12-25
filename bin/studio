@@ -6,7 +6,6 @@ PROJECTS_ROOT="/mnt/ai_data/outputs/projects"
 LOG_DIR="/tmp/noirshot-studio"
 mkdir -p "$LOG_DIR" "$PROJECTS_ROOT"
 
-SDNEXT_DIR="/mnt/ai_data/environments/sdnext/app"
 VOICE_PY="/mnt/ai_data/environments/qwen3-tts/bin/python"
 VOICE_SCRIPT="/mnt/ai_data/agents/voice_studio.py"
 AF_DIR="/mnt/ai_data/apps/assetfurnace"
@@ -69,7 +68,6 @@ show_vram() {
 }
 
 free_gpu() {
-  stop_pattern "SD.Next" "[s]dnext/app|[l]aunch\.py.*--use-rocm"
   stop_pattern "Voice Studio" "[v]oice_studio\.py"
   stop_pattern "AssetFurnace" "[v]iewer/serve\.py"
   if [[ -x "$ACEMUSIC_BIN" ]] && { ss -ltn 2>/dev/null | grep -q ":23765 " || pgrep -f "[a]cemusic" >/dev/null 2>&1; }; then
@@ -100,13 +98,6 @@ wait_port() {
 case "${1:-status}" in
   free)
     free_gpu
-    ;;
-  image)
-    check_shared1
-    free_gpu
-    nohup bash -c "cd '$SDNEXT_DIR' && exec ./webui.sh --use-rocm --debug --listen --api" \
-      >"$LOG_DIR/sdnext.log" 2>&1 &
-    wait_port 7860 "SD.Next" "http://127.0.0.1:7860/" "$LOG_DIR/sdnext.log"
     ;;
   voice)
     check_shared1
@@ -190,13 +181,18 @@ case "${1:-status}" in
       echo "ERROR: Mirror repo not found at $PORTAL_REPO" >&2
       exit 1
     fi
+    mkdir -p "$PORTAL_REPO/portal/workflows"
     cp -a "$ASSISTANT_DIR/tools/api.py" \
           "$ASSISTANT_DIR/tools/chat_store.py" \
+          "$ASSISTANT_DIR/tools/diagnostics.py" \
           "$ASSISTANT_DIR/tools/planner.py" \
           "$ASSISTANT_DIR/tools/studio_tools.py" \
           "$ASSISTANT_DIR/tools/worker.py" \
           "$ASSISTANT_DIR/tools/jobs_db.py" \
           "$PORTAL_REPO/portal/tools/"
+    cp -a "$ASSISTANT_DIR/workflows/flux3_klein_edit_api.json" \
+          "$ASSISTANT_DIR/workflows/flux3_klein_t2i_api.json" \
+          "$PORTAL_REPO/portal/workflows/"
     cp -a "$ASSISTANT_DIR/web/index.html" \
           "$ASSISTANT_DIR/web/app.js" \
           "$PORTAL_REPO/portal/web/"
@@ -213,7 +209,7 @@ case "${1:-status}" in
       echo "Shared1 : NOT MOUNTED"
     fi
     echo "--- Active Studio Ports ---"
-    ss -ltnp 2>/dev/null | grep -E ":(7860|7861|7862|8000|8188|8777|11434|8080|5678|23765) " || echo "No studio ports listening"
+    ss -ltnp 2>/dev/null | grep -E ":(7861|7862|8000|8188|8777|11434|8080|5678|23765) " || echo "No studio ports listening"
     echo "--- Ollama Loaded ---"
     ollama ps 2>/dev/null || true
     echo "--- Latest Project ---"
@@ -226,7 +222,6 @@ case "${1:-status}" in
 Usage: studio <command>
   studio status            Show Shared1 mount, ports, Ollama, VRAM, latest project
   studio free              Stop all heavy GPU apps & unload Ollama models
-  studio image             Free GPU + launch SD.Next (:7860)
   studio voice             Free GPU + launch Voice Studio (:7861)
   studio 3d                Free GPU + launch AssetFurnace (:8777)
   studio music             Free GPU + launch ACE Music V1 Flash (:23765)

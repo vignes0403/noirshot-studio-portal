@@ -10,13 +10,14 @@ from tools.studio_tools import (
     get_vram_used_mb,
     run_qwen_tts_from_srt,
     run_qwen_tts_lines,
-    run_sdnext_stills,
     run_whisper_translate,
     srt_to_noirshot_ass,
     studio_free,
 )
 from tools.studio_tools import (
     run_assetfurnace_3d,
+    run_flux3_batch,
+    run_flux3_edit,
     run_matchering,
     run_stem_separation,
 )
@@ -61,16 +62,6 @@ def get_worker_control_state() -> dict[str, Any]:
             "paused_jobs": sorted(_PAUSE_AFTER_STAGE_JOBS),
             "cancelled_jobs": sorted(_CANCEL_JOBS),
         }
-
-
-def _interrupt_sdnext_now() -> None:
-    import urllib.request as _ureq
-    try:
-        req = _ureq.Request("http://127.0.0.1:7860/sdapi/v1/interrupt", data=b"", method="POST")
-        with _ureq.urlopen(req, timeout=2.0):
-            pass
-    except Exception:
-        pass
 
 
 def pause_job_or_queue(job_id: str | None = None) -> dict[str, Any]:
@@ -126,7 +117,6 @@ def stop_job(job_id: str) -> dict[str, Any]:
             _CANCEL_JOBS.add(job_id)
 
     if st == "running":
-        _interrupt_sdnext_now()
         try:
             studio_free()
         except Exception:
@@ -223,24 +213,9 @@ def _exec_script_to_assets(job: dict[str, Any]) -> dict[str, Any]:
         summary["voice_master"] = _run_stage(job_id, "ffmpeg_loudnorm", done, _stage_norm)
 
     if still_prompts:
-        img_dir = proj_dir / "images"
-
-        def _stage_stills():
-            saved = run_sdnext_stills(
-                prompts=still_prompts,
-                out_dir=img_dir,
-                width=int(payload.get("width") or 1024),
-                height=int(payload.get("height") or 1024),
-                steps=int(payload.get("steps") or 8),
-                cfg_scale=float(payload.get("cfg_scale") or 1.0),
-                seed=int(payload.get("seed") if payload.get("seed") is not None else -1),
-                prefix=still_prefix,
-                negative_prompt=str(payload.get("negative_prompt") or ""),
-                image_model=str(payload.get("image_model") or "Z-Image-Turbo"),
-            )
-            return saved[0] if saved else img_dir, f"Rendered {len(saved)} PNG still(s)", {"stills": saved}
-
-        summary["stills"] = _run_stage(job_id, "sdnext_stills", done, _stage_stills)
+        note = "SD.Next was retired in Pass 4A; ComfyUI FLUX 3 Image Klein wiring arrives in Pass 4B."
+        record_stage(job_id, "image_stills_retired", "skipped", notes=note)
+        summary["stills"] = {"skipped": True, "reason": note, "requested_prompts": len(still_prompts)}
 
     studio_free()
     return summary
@@ -316,31 +291,10 @@ def _exec_image_or_prompt_to_3d(job: dict[str, Any]) -> dict[str, Any]:
     prop_sheet = bool(payload.get("prop_sheet", False))
 
     if not input_img and prompt:
-        sheet_prefix = (
-            "3x3 grid of 9 distinct isolated game props on a pure solid white background, "
-            "clean orthographic product sheet, even studio lighting: "
-            if prop_sheet
-            else "Single centered full-body character or object in relaxed neutral A-pose facing camera, "
-                 "isolated on a pure solid white background, clean edges, even studio lighting: "
+        raise RuntimeError(
+            "Text-prompt 3D reference generation is unavailable: SD.Next was retired in Pass 4A "
+            "(awaiting Pass 4B ComfyUI FLUX 3 Image Klein wiring). Provide a front input_image instead."
         )
-
-        def _stage_ref():
-            saved = run_sdnext_stills(
-                prompts=[sheet_prefix + prompt],
-                out_dir=pdir / "images",
-                width=1024,
-                height=1024,
-                steps=8,
-                cfg_scale=1.0,
-                prefix="ref_front",
-            )
-            first = saved[0] if isinstance(saved, list) and saved else ""
-            return first, f"Generated {len(saved)} front reference still", {"images": saved}
-
-        ref_data = _run_stage(job_id, "sdnext_front_ref", done, _stage_ref)
-        imgs = ref_data.get("images") if isinstance(ref_data, dict) else []
-        if imgs:
-            input_img = imgs[0]
 
     def _stage_3d():
         res = run_assetfurnace_3d(
@@ -481,7 +435,68 @@ def start_cpu_job_thread(job: dict[str, Any]) -> dict[str, Any]:
     return get_job(job_id) or job
 
 
+def _exec_image_batch(job: dict[str, Any]) -> dict[str, Any]:
+    job_id = job["id"]
+    payload = job["payload"]
+    done = _completed_stages(job)
+
+    def _stage_batch():
+        res = run_flux3_batch(
+            prompts=list(payload.get("prompts") or []),
+            slug=str(payload.get("slug") or job.get("project_slug") or "flux3-batch"),
+            variations=int(payload.get("variations") or 1),
+            width=int(payload.get("width") or 1024),
+            height=int(payload.get("height") or 1024),
+            seed=int(payload.get("seed") if payload.get("seed") is not None else -1),
+            steps=int(payload.get("steps") or 16),
+            upsampler=bool(payload.get("upsampler", True)),
+            lora_name=str(payload.get("lora_name") or ""),
+            lora_strength=float(payload.get("lora_strength") or 0.0),
+        )
+        note_str = f"{res.get('count', 0)} PNG(s) in {res.get('elapsed_s')}s"
+        return res.get("primary_image"), note_str, res
+
+    res_batch = _run_stage(job_id, "flux3_batch", done, _stage_batch)
+    return {
+        "batch": res_batch,
+        "output_dir": res_batch.get("out_dir") if isinstance(res_batch, dict) else "",
+        "project_dir": res_batch.get("out_dir") if isinstance(res_batch, dict) else str(job.get("project_dir") or ""),
+    }
+
+
+def _exec_image_edit(job: dict[str, Any]) -> dict[str, Any]:
+    job_id = job["id"]
+    payload = job["payload"]
+    done = _completed_stages(job)
+
+    def _stage_edit():
+        res = run_flux3_edit(
+            input_image=str(payload.get("input_image") or ""),
+            prompt=str(payload.get("prompt") or ""),
+            output_name=str(payload.get("output_name") or job.get("project_slug") or "flux3-edit"),
+            width=int(payload.get("width") or 1024),
+            height=int(payload.get("height") or 1024),
+            seed=int(payload.get("seed") if payload.get("seed") is not None else -1),
+            steps=int(payload.get("steps") or 16),
+            upsampler=bool(payload.get("upsampler", True)),
+            lora_name=str(payload.get("lora_name") or ""),
+            lora_strength=float(payload.get("lora_strength") or 0.0),
+        )
+        note_str = f"Edited PNG ({res.get('size_mb')} MB) in {res.get('elapsed_s')}s"
+        return res.get("output_image"), note_str, res
+
+    res_edit = _run_stage(job_id, "flux3_edit", done, _stage_edit)
+    return {
+        "edit": res_edit,
+        "output_file": res_edit.get("output_image") if isinstance(res_edit, dict) else "",
+        "image_url": res_edit.get("url") if isinstance(res_edit, dict) else "",
+        "project_dir": res_edit.get("out_dir") if isinstance(res_edit, dict) else str(job.get("project_dir") or ""),
+    }
+
+
 WORKFLOW_HANDLERS = {
+    "image_batch": _exec_image_batch,
+    "image_edit": _exec_image_edit,
     "image_or_prompt_to_3d": _exec_image_or_prompt_to_3d,
     "music": _exec_music,
     "music_master": _exec_music_master,

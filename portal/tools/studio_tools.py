@@ -24,7 +24,6 @@ STUDIO_BIN = "/home/vigneswaran-m/.local/bin/studio"
 QWEN_PY = "/mnt/ai_data/environments/qwen3-tts/bin/python"
 QWEN_BATCH_SCRIPT = "/mnt/ai_data/agents/qwen_tts_batch.py"
 WHISPER_SCRIPT = "/mnt/ai_data/agents/tamil_to_en_srt.py"
-SDNEXT_URL = "http://127.0.0.1:7860"
 ACEMUSIC_BIN = "/home/vigneswaran-m/.local/bin/acemusic"
 ACEMUSIC_URL = "http://127.0.0.1:23765"
 ACEMUSIC_MODELS_HOME = Path("/media/vigneswaran-m/Shared1/AI_Models/ACE-Music-V1-Flash")
@@ -112,7 +111,6 @@ def _run_allowlisted(cmd: list[str], timeout: int = 900) -> subprocess.Completed
 
 
 def studio_free() -> dict[str, Any]:
-    _cancel_sdnext_warm_timer()
     stop_comfyui()
     _run_allowlisted([STUDIO_BIN, "free"], timeout=60)
     return {"vram_used_mb": get_vram_used_mb()}
@@ -309,9 +307,7 @@ def srt_to_noirshot_ass(srt_path: Path, ass_path: Path) -> Path:
 
 
 IMAGE_MODEL_PRESETS = {
-    "Z-Image Turbo (Fast)": "Z-Image-Turbo",
-    "Qwen Image 2.1 Turbo (Quality)": "Qwen_Image_2_1",
-    "Keep Current SD.Next Model": "",
+    "FLUX 3 Image Klein (ComfyUI)": "Distilled INT8 (:8188, Shared1/AI_Models/ComfyUI)",
 }
 
 LLM_MODEL_PRESETS: list[str] = []  # Idle: pull a model with Ollama and add its tag here later
@@ -373,153 +369,6 @@ def run_local_llm(
         "tok_per_sec": tps,
         "response": reply,
     }
-
-
-def _wait_sdnext_ready(timeout_s: int = 240) -> None:
-    log_path = Path("/tmp/noirshot-studio/sdnext.log")
-    deadline = time.time() + timeout_s
-    api_up_at: float | None = None
-    with httpx.Client(timeout=5.0) as client:
-        while time.time() < deadline:
-            try:
-                r = client.get(f"{SDNEXT_URL}/sdapi/v1/sd-models")
-                if r.status_code == 200:
-                    if api_up_at is None:
-                        api_up_at = time.time()
-                    if log_path.exists():
-                        log_tail = log_path.read_text(encoding="utf-8", errors="ignore")[-16000:]
-                        if "Server: ready" in log_tail:
-                            return
-                    elif time.time() - api_up_at >= 10.0:
-                        return
-            except Exception:
-                pass
-            time.sleep(2.0)
-    raise TimeoutError("SD.Next did not finish loading on :7860")
-
-
-def _select_sdnext_model(client: httpx.Client, model_hint: str) -> str | None:
-    hint = IMAGE_MODEL_PRESETS.get(model_hint, model_hint or "").strip()
-    if not hint:
-        return None
-    models = client.get(f"{SDNEXT_URL}/sdapi/v1/sd-models", timeout=15.0).json()
-    matched = None
-    for m in models:
-        title = str(m.get("title") or "")
-        name = str(m.get("model_name") or "")
-        if hint.lower() in title.lower() or hint.lower() in name.lower():
-            matched = title or name
-            break
-    if not matched:
-        return None
-    opts = client.get(f"{SDNEXT_URL}/sdapi/v1/options", timeout=15.0).json()
-    current = str(opts.get("sd_model_checkpoint") or "")
-    if hint.lower() not in current.lower():
-        client.post(
-            f"{SDNEXT_URL}/sdapi/v1/options",
-            json={"sd_model_checkpoint": matched},
-            timeout=300.0,
-        ).raise_for_status()
-    return matched
-
-
-
-# --- Optional 5-Minute SD.Next Warm-Hold (auto-cancels on studio_free) ---
-_SDNEXT_WARM_TTL_S = 300.0
-_SDNEXT_WARM_LOCK = threading.Lock()
-_SDNEXT_WARM_TIMER: threading.Timer | None = None
-
-
-def _cancel_sdnext_warm_timer() -> None:
-    global _SDNEXT_WARM_TIMER
-    with _SDNEXT_WARM_LOCK:
-        if _SDNEXT_WARM_TIMER is not None:
-            _SDNEXT_WARM_TIMER.cancel()
-            _SDNEXT_WARM_TIMER = None
-
-
-def _schedule_sdnext_warm_unload(ttl_s: float = _SDNEXT_WARM_TTL_S) -> None:
-    global _SDNEXT_WARM_TIMER
-    _cancel_sdnext_warm_timer()
-
-    def _expire() -> None:
-        try:
-            studio_free()
-        except Exception:
-            pass
-
-    with _SDNEXT_WARM_LOCK:
-        t = threading.Timer(ttl_s, _expire)
-        t.daemon = True
-        t.start()
-        _SDNEXT_WARM_TIMER = t
-
-
-def _sdnext_is_warm() -> bool:
-    try:
-        r = httpx.get(f"{SDNEXT_URL}/sdapi/v1/sd-models", timeout=2.5)
-        return r.status_code == 200
-    except Exception:
-        return False
-
-
-def run_sdnext_stills(
-    prompts: list[str],
-    out_dir: Path,
-    width: int = 1024,
-    height: int = 1024,
-    steps: int = 8,
-    cfg_scale: float = 1.0,
-    seed: int = -1,
-    prefix: str = "still",
-    negative_prompt: str = "",
-    image_model: str = "Z-Image-Turbo",
-) -> list[str]:
-    clean_prompts = [p.strip() for p in prompts if p and p.strip()]
-    if not clean_prompts:
-        raise ValueError("No prompts provided for SD.Next")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    _cancel_sdnext_warm_timer()
-    if not _sdnext_is_warm():
-        _run_allowlisted([STUDIO_BIN, "image"], timeout=120)
-    saved: list[str] = []
-    try:
-        _wait_sdnext_ready(timeout_s=240)
-        with httpx.Client(timeout=600.0) as client:
-            selected = _select_sdnext_model(client, image_model)
-            for idx, prompt in enumerate(clean_prompts, start=1):
-                payload: dict[str, Any] = {
-                    "prompt": prompt,
-                    "negative_prompt": negative_prompt,
-                    "width": int(width),
-                    "height": int(height),
-                    "steps": int(steps),
-                    "cfg_scale": float(cfg_scale),
-                    "seed": int(seed),
-                }
-                if selected:
-                    payload["override_settings"] = {"sd_model_checkpoint": selected}
-                images = []
-                for _attempt in range(36):
-                    resp = client.post(f"{SDNEXT_URL}/sdapi/v1/txt2img", json=payload)
-                    resp.raise_for_status()
-                    images = resp.json().get("images") or []
-                    if images:
-                        break
-                    time.sleep(5.0)
-                if not images:
-                    raise RuntimeError(f"SD.Next returned no image for prompt #{idx}")
-                img_bytes = base64.b64decode(images[0].split(",", 1)[-1])
-                out_path = out_dir / f"{sanitize_slug(prefix)}_{idx:03d}.png"
-                out_path.write_bytes(img_bytes)
-                saved.append(str(out_path))
-        return saved
-    finally:
-        _schedule_sdnext_warm_unload(_SDNEXT_WARM_TTL_S)
-
-
-
-
 
 
 # === AssetFurnace 3D Studio Integration (:8777) ===
@@ -1690,3 +1539,549 @@ def run_assetfurnace_3d(
 # Auto-wire Blender 5.3.0 for AssetFurnace scripts/retopo_repaint.py
 if Path("/home/vigneswaran-m/Applications/blender-5.3.0-linux-x64/blender").is_file():
     os.environ["I2L_BLENDER"] = "/home/vigneswaran-m/Applications/blender-5.3.0-linux-x64/blender"
+
+
+# === PASS 4B: FLUX 3 IMAGE KLEIN STUDIO (COMFYUI :8188) & DATASETS ===
+import random as _img_random
+import uuid as _img_uuid
+
+ALLOWED_IMAGE_ROOT = Path("/mnt/ai_data/outputs/images")
+IMAGES_GENERATED_DIR = ALLOWED_IMAGE_ROOT / "generated"
+IMAGES_EDITS_DIR = ALLOWED_IMAGE_ROOT / "edits"
+IMAGES_EDITS_INPUTS_DIR = IMAGES_EDITS_DIR / "_inputs"
+IMAGES_DATASETS_DIR = ALLOWED_IMAGE_ROOT / "datasets"
+COMFY_LORAS_DIR = Path("/media/vigneswaran-m/Shared1/AI_Models/ComfyUI/loras")
+FLUX3_EDIT_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_edit_api.json")
+FLUX3_T2I_WORKFLOW_PATH = Path("/mnt/ai_data/agents/ubuntu-assistant/workflows/flux3_klein_t2i_api.json")
+UNSLOTH_ENV_DIR = Path("/mnt/ai_data/environments/unsloth")
+TRAINER_PORT = 8888
+_DATASET_IMG_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+
+def _ensure_image_dirs() -> None:
+    for d in (IMAGES_GENERATED_DIR, IMAGES_EDITS_DIR, IMAGES_EDITS_INPUTS_DIR, IMAGES_DATASETS_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def _safe_dataset_name(name: str) -> str:
+    raw = (name or "").strip()
+    if not raw or "/" in raw or "\\" in raw or ".." in raw or "\x00" in raw:
+        raise ValueError("Invalid dataset name")
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "-", raw).strip("-_")[:60]
+    if not clean:
+        raise ValueError("Invalid dataset name")
+    return clean
+
+
+def _safe_image_basename(filename: str) -> str:
+    raw = (filename or "").strip()
+    if not raw or "\x00" in raw or "/" in raw or "\\" in raw or raw in (".", ".."):
+        raise ValueError("Invalid filename")
+    base = Path(raw).name
+    stem = re.sub(r"[^a-zA-Z0-9._-]+", "_", Path(base).stem).strip("._-")[:80] or "image"
+    ext = Path(base).suffix.lower()
+    if ext not in _DATASET_IMG_EXTS:
+        raise ValueError(f"Unsupported image extension: {ext or 'none'}")
+    return f"{stem}{ext}"
+
+
+def _resolve_under_root(candidate: Path, root: Path) -> Path:
+    root_res = root.resolve()
+    cand_res = candidate.resolve()
+    if not cand_res.is_relative_to(root_res):
+        raise PermissionError("Path outside allowed image root")
+    return cand_res
+
+
+def _resolve_image_input_path(path_str: str) -> Path:
+    raw = (path_str or "").strip()
+    if not raw or "\x00" in raw:
+        raise ValueError("Image path is required")
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        p = ALLOWED_IMAGE_ROOT / p
+    rp = _resolve_under_root(p, ALLOWED_IMAGE_ROOT)
+    if not rp.is_file() or rp.suffix.lower() not in _DATASET_IMG_EXTS:
+        raise FileNotFoundError(f"Image file not found: {rp.name}")
+    return rp
+
+
+def list_image_loras() -> list[dict[str, Any]]:
+    """List trained *.safetensors LoRA files in Shared1/AI_Models/ComfyUI/loras/."""
+    if not COMFY_LORAS_DIR.is_dir():
+        return []
+    out: list[dict[str, Any]] = []
+    for p in sorted(COMFY_LORAS_DIR.iterdir(), key=lambda x: x.name.lower()):
+        if p.is_file() and p.suffix.lower() == ".safetensors":
+            out.append({
+                "name": p.name,
+                "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+            })
+    return out
+
+
+def list_datasets() -> list[dict[str, Any]]:
+    """List LoRA training datasets under /mnt/ai_data/outputs/images/datasets/."""
+    _ensure_image_dirs()
+    out: list[dict[str, Any]] = []
+    for d in sorted(IMAGES_DATASETS_DIR.iterdir(), key=lambda x: x.name.lower()):
+        if not d.is_dir() or d.is_symlink():
+            continue
+        imgs = [p for p in d.iterdir() if p.is_file() and p.suffix.lower() in _DATASET_IMG_EXTS]
+        captioned = sum(
+            1
+            for p in imgs
+            if p.with_suffix(".txt").is_file() and p.with_suffix(".txt").read_text(encoding="utf-8", errors="ignore").strip()
+        )
+        out.append({
+            "name": d.name,
+            "path": str(d),
+            "images": len(imgs),
+            "captioned": captioned,
+            "missing_captions": len(imgs) - captioned,
+        })
+    return out
+
+
+def create_dataset(name: str) -> dict[str, Any]:
+    """Create a new dataset folder inside /mnt/ai_data/outputs/images/datasets/."""
+    _ensure_image_dirs()
+    safe = _safe_dataset_name(name)
+    target = _resolve_under_root(IMAGES_DATASETS_DIR / safe, IMAGES_DATASETS_DIR)
+    target.mkdir(parents=True, exist_ok=True)
+    return get_dataset(safe)
+
+
+def get_dataset(name: str) -> dict[str, Any]:
+    """Return image list, paired .txt captions, and readiness counts for one dataset."""
+    _ensure_image_dirs()
+    safe = _safe_dataset_name(name)
+    d = _resolve_under_root(IMAGES_DATASETS_DIR / safe, IMAGES_DATASETS_DIR)
+    if not d.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {safe}")
+    items: list[dict[str, Any]] = []
+    captioned = 0
+    for p in sorted(d.iterdir(), key=lambda x: x.name.lower()):
+        if not p.is_file() or p.suffix.lower() not in _DATASET_IMG_EXTS:
+            continue
+        txt_p = p.with_suffix(".txt")
+        caption = txt_p.read_text(encoding="utf-8", errors="ignore").strip() if txt_p.is_file() else ""
+        if caption:
+            captioned += 1
+        rel = f"datasets/{safe}/{p.name}"
+        items.append({
+            "filename": p.name,
+            "rel_path": rel,
+            "url": f"/images/file?path={quote(rel)}",
+            "caption": caption,
+            "has_caption": bool(caption),
+            "size_mb": round(p.stat().st_size / (1024 * 1024), 2),
+        })
+    return {
+        "name": safe,
+        "path": str(d),
+        "images": len(items),
+        "captioned": captioned,
+        "missing_captions": len(items) - captioned,
+        "recommended_min": 10,
+        "recommended_max": 50,
+        "items": items,
+    }
+
+
+def save_dataset_caption(name: str, filename: str, caption: str) -> dict[str, Any]:
+    """Write or update the paired .txt caption file for one dataset image."""
+    _ensure_image_dirs()
+    safe_ds = _safe_dataset_name(name)
+    safe_fn = _safe_image_basename(filename)
+    d = _resolve_under_root(IMAGES_DATASETS_DIR / safe_ds, IMAGES_DATASETS_DIR)
+    if not d.is_dir():
+        raise FileNotFoundError(f"Dataset not found: {safe_ds}")
+    img_p = _resolve_under_root(d / safe_fn, d)
+    if not img_p.is_file():
+        raise FileNotFoundError(f"Dataset image not found: {safe_fn}")
+    txt_p = _resolve_under_root(img_p.with_suffix(".txt"), d)
+    clean_caption = (caption or "").strip()
+    txt_p.write_text(clean_caption, encoding="utf-8")
+    return {
+        "ok": True,
+        "dataset": safe_ds,
+        "filename": safe_fn,
+        "caption_file": txt_p.name,
+        "caption": clean_caption,
+        "has_caption": bool(clean_caption),
+    }
+
+
+def get_trainer_status() -> dict[str, Any]:
+    """Report Unsloth Studio installation and :8888 runtime status."""
+    installed = UNSLOTH_ENV_DIR.is_dir()
+    online = False
+    try:
+        with _af_socket.create_connection(("127.0.0.1", TRAINER_PORT), timeout=0.15):
+            online = True
+    except OSError:
+        online = False
+    return {
+        "installed": installed,
+        "online": online,
+        "port": TRAINER_PORT,
+        "url": f"http://127.0.0.1:{TRAINER_PORT}/",
+        "env_dir": str(UNSLOTH_ENV_DIR),
+        "note": (
+            "Ready to launch on :8888." if installed
+            else "Unsloth Studio not installed yet"
+        ),
+    }
+
+
+def launch_trainer() -> dict[str, Any]:
+    """Free GPU VRAM and start Unsloth Studio on :8888 if installed."""
+    if not UNSLOTH_ENV_DIR.is_dir():
+        raise FileNotFoundError("Unsloth Studio not installed yet")
+    launcher = UNSLOTH_ENV_DIR / "launch.sh"
+    if not launcher.is_file():
+        raise FileNotFoundError("Unsloth Studio launcher not found")
+    studio_free()
+    subprocess.Popen(
+        ["bash", str(launcher)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    time.sleep(1.0)
+    return get_trainer_status()
+
+
+def stop_trainer() -> dict[str, Any]:
+    """Stop Unsloth Studio (:8888) if installed/running."""
+    if not UNSLOTH_ENV_DIR.is_dir():
+        raise FileNotFoundError("Unsloth Studio not installed yet")
+    subprocess.run(["pkill", "-TERM", "-f", "/mnt/ai_data/environments/unsloth"], check=False)
+    time.sleep(0.5)
+    return get_trainer_status()
+
+
+def _apply_lora_guard(
+    wf: dict[str, Any],
+    base_model_node_id: str,
+    lora_node_id: str,
+    sampler_node_id: str,
+    lora_name: str,
+    lora_strength: float,
+) -> dict[str, Any]:
+    clean_lora = (lora_name or "").strip()
+    try:
+        strength = float(lora_strength)
+    except (TypeError, ValueError):
+        strength = 0.0
+    if not clean_lora or clean_lora.lower() == "none" or strength <= 0.0:
+        wf.pop(lora_node_id, None)
+        wf[sampler_node_id]["inputs"]["model"] = [base_model_node_id, 0]
+        return {"applied": False, "lora_name": "", "strength_model": 0.0}
+
+    available = {row["name"] for row in list_image_loras()}
+    if clean_lora not in available:
+        raise ValueError(f"LoRA file not found in ComfyUI loras/: {clean_lora}")
+    strength = max(0.0, min(strength, 1.5))
+    wf[lora_node_id]["inputs"]["model"] = [base_model_node_id, 0]
+    wf[lora_node_id]["inputs"]["lora_name"] = clean_lora
+    wf[lora_node_id]["inputs"]["strength_model"] = strength
+    wf[sampler_node_id]["inputs"]["model"] = [lora_node_id, 0]
+    return {"applied": True, "lora_name": clean_lora, "strength_model": strength}
+
+
+def _resolve_flux3_seed(seed: int | str | None) -> int:
+    try:
+        val = int(seed) if seed is not None else -1
+    except (TypeError, ValueError):
+        val = -1
+    if val < 0:
+        return _img_random.randint(1, 2**32 - 1)
+    return val
+
+
+def _ensure_comfyui_online() -> None:
+    if not get_comfyui_status().get("online"):
+        launch_comfyui()
+    deadline = time.monotonic() + 60.0
+    while time.monotonic() < deadline:
+        if get_comfyui_status().get("online"):
+            return
+        time.sleep(1.0)
+    raise TimeoutError("ComfyUI (:8188) did not come online in time")
+
+
+def _comfy_upload_image(image_path: Path) -> str:
+    safe_name = f"noirshot_{_img_uuid.uuid4().hex[:10]}{image_path.suffix.lower()}"
+    with httpx.Client(timeout=30.0) as client:
+        with image_path.open("rb") as fh:
+            r = client.post(
+                f"{COMFYUI_URL}/upload/image",
+                files={"image": (safe_name, fh, "application/octet-stream")},
+                data={"overwrite": "true"},
+            )
+        r.raise_for_status()
+        data = r.json()
+    return str(data.get("name") or safe_name)
+
+
+def _comfy_submit_and_wait(wf: dict[str, Any], save_node_id: str, timeout_s: int = 600) -> list[Path]:
+    _touch_comfy_active()
+    with httpx.Client(timeout=30.0) as client:
+        r = client.post(f"{COMFYUI_URL}/prompt", json={"prompt": wf})
+        if r.status_code >= 400:
+            raise RuntimeError(f"ComfyUI /prompt rejected ({r.status_code}): {r.text[:500]}")
+        prompt_id = str((r.json() or {}).get("prompt_id") or "")
+        if not prompt_id:
+            raise RuntimeError("ComfyUI /prompt returned no prompt_id")
+
+    deadline = time.monotonic() + timeout_s
+    with httpx.Client(timeout=15.0) as client:
+        while time.monotonic() < deadline:
+            time.sleep(1.0)
+            _touch_comfy_active()
+            hr = client.get(f"{COMFYUI_URL}/api/history/{prompt_id}")
+            if hr.status_code != 200:
+                continue
+            hist = hr.json() or {}
+            if prompt_id not in hist:
+                continue
+            entry = hist[prompt_id]
+            status = entry.get("status") or {}
+            if status.get("status_str") != "success":
+                raise RuntimeError(f"ComfyUI execution failed: {json.dumps(status.get('messages') or [])[:500]}")
+            imgs = ((entry.get("outputs") or {}).get(save_node_id) or {}).get("images") or []
+            out_paths: list[Path] = []
+            out_root = COMFYUI_OUT_DIR.resolve()
+            for img in imgs:
+                sub = str(img.get("subfolder") or "")
+                fn = str(img.get("filename") or "")
+                if not fn:
+                    continue
+                cand = (out_root / sub / fn).resolve()
+                if cand.is_relative_to(out_root) and cand.is_file():
+                    out_paths.append(cand)
+            if not out_paths:
+                raise RuntimeError("ComfyUI finished without saving any output PNG")
+            return out_paths
+    raise TimeoutError(f"ComfyUI prompt {prompt_id} timed out after {timeout_s}s")
+
+
+def run_flux3_batch(
+    prompts: list[str],
+    slug: str = "flux3-batch",
+    variations: int = 1,
+    width: int = 1024,
+    height: int = 1024,
+    seed: int = -1,
+    steps: int = 16,
+    upsampler: bool = True,
+    lora_name: str = "",
+    lora_strength: float = 0.0,
+) -> dict[str, Any]:
+    """Generate a batch of FLUX 3 Image Klein T2I PNGs into outputs/images/generated/<slug>_<ts>/."""
+    _ensure_image_dirs()
+    clean_prompts = [str(p).strip() for p in (prompts or []) if str(p).strip()]
+    if not clean_prompts:
+        raise ValueError("Provide at least one prompt")
+    if not FLUX3_T2I_WORKFLOW_PATH.is_file():
+        raise FileNotFoundError(f"Missing workflow: {FLUX3_T2I_WORKFLOW_PATH}")
+
+    var_n = max(1, min(int(variations or 1), 4))
+    w = max(256, min(int(width or 1024), 2048))
+    h = max(256, min(int(height or 1024), 2048))
+    step_n = max(1, min(int(steps or 16), 50))
+    safe_slug = sanitize_slug(slug or "flux3-batch")
+    ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+    batch_dir = _resolve_under_root(IMAGES_GENERATED_DIR / f"{safe_slug}_{ts}", IMAGES_GENERATED_DIR)
+    batch_dir.mkdir(parents=True, exist_ok=True)
+
+    _ensure_comfyui_online()
+    base_wf = json.loads(FLUX3_T2I_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    t0 = time.monotonic()
+    saved: list[dict[str, Any]] = []
+    lora_meta: dict[str, Any] = {"applied": False, "lora_name": "", "strength_model": 0.0}
+
+    for p_idx, prompt_text in enumerate(clean_prompts, start=1):
+        for v_idx in range(1, var_n + 1):
+            wf = json.loads(json.dumps(base_wf))
+            lora_meta = _apply_lora_guard(wf, "1", "12", "13", lora_name, lora_strength)
+            run_seed = _resolve_flux3_seed(seed if (int(seed) >= 0 and v_idx == 1 and p_idx == 1) else -1)
+            if int(seed) >= 0 and (var_n > 1 or len(clean_prompts) > 1):
+                run_seed = int(seed) + (p_idx - 1) * 100 + (v_idx - 1)
+            wf["5"]["inputs"]["value"] = prompt_text
+            wf["8"]["inputs"]["switch"] = bool(upsampler)
+            wf["11"]["inputs"]["width"] = w
+            wf["11"]["inputs"]["height"] = h
+            wf["13"]["inputs"]["seed"] = run_seed
+            wf["13"]["inputs"]["steps"] = step_n
+            wf["15"]["inputs"]["filename_prefix"] = f"flux3_t2i_{safe_slug}"
+
+            out_files = _comfy_submit_and_wait(wf, save_node_id="15", timeout_s=600)
+            dst = batch_dir / f"p{p_idx:02d}_v{v_idx:02d}.png"
+            shutil.copy2(out_files[0], dst)
+            rel = dst.relative_to(ALLOWED_IMAGE_ROOT).as_posix()
+            saved.append({
+                "filename": dst.name,
+                "path": str(dst),
+                "rel_path": rel,
+                "url": f"/images/file?path={quote(rel)}",
+                "prompt": prompt_text,
+                "variation": v_idx,
+                "seed": run_seed,
+                "size_mb": round(dst.stat().st_size / (1024 * 1024), 2),
+            })
+
+    elapsed = round(time.monotonic() - t0, 2)
+    meta_path = batch_dir / "batch.meta.json"
+    meta = {
+        "workflow": "flux3_klein_t2i",
+        "slug": safe_slug,
+        "created_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "prompts": clean_prompts,
+        "variations": var_n,
+        "width": w,
+        "height": h,
+        "steps": step_n,
+        "upsampler": bool(upsampler),
+        "lora": lora_meta,
+        "count": len(saved),
+        "elapsed_s": elapsed,
+        "images": saved,
+    }
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    _touch_comfy_active()
+    return {
+        "out_dir": str(batch_dir),
+        "meta_file": str(meta_path),
+        "count": len(saved),
+        "images": saved,
+        "primary_image": saved[0]["path"] if saved else "",
+        "elapsed_s": elapsed,
+        "lora": lora_meta,
+    }
+
+
+def run_flux3_edit(
+    input_image: str,
+    prompt: str,
+    output_name: str = "flux3-edit",
+    width: int = 1024,
+    height: int = 1024,
+    seed: int = -1,
+    steps: int = 16,
+    upsampler: bool = True,
+    lora_name: str = "",
+    lora_strength: float = 0.0,
+) -> dict[str, Any]:
+    """Run one FLUX 3 Image Klein edit and save PNG + .meta.json into outputs/images/edits/."""
+    _ensure_image_dirs()
+    src = _resolve_image_input_path(input_image)
+    clean_prompt = (prompt or "").strip()
+    if not clean_prompt:
+        raise ValueError("Edit prompt cannot be empty")
+    if not FLUX3_EDIT_WORKFLOW_PATH.is_file():
+        raise FileNotFoundError(f"Missing workflow: {FLUX3_EDIT_WORKFLOW_PATH}")
+
+    w = max(256, min(int(width or 1024), 2048))
+    h = max(256, min(int(height or 1024), 2048))
+    step_n = max(1, min(int(steps or 16), 50))
+    run_seed = _resolve_flux3_seed(seed)
+    safe_name = sanitize_slug(output_name or src.stem or "flux3-edit")
+    ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")
+
+    _ensure_comfyui_online()
+    uploaded_name = _comfy_upload_image(src)
+    wf = json.loads(FLUX3_EDIT_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    lora_meta = _apply_lora_guard(wf, "1", "15", "16", lora_name, lora_strength)
+    wf["5"]["inputs"]["image"] = uploaded_name
+    wf["6"]["inputs"]["value"] = clean_prompt
+    wf["10"]["inputs"]["switch"] = bool(upsampler)
+    wf["14"]["inputs"]["width"] = w
+    wf["14"]["inputs"]["height"] = h
+    wf["16"]["inputs"]["seed"] = run_seed
+    wf["16"]["inputs"]["steps"] = step_n
+    wf["18"]["inputs"]["filename_prefix"] = f"flux3_edit_{safe_name}"
+
+    t0 = time.monotonic()
+    out_files = _comfy_submit_and_wait(wf, save_node_id="18", timeout_s=600)
+    dst = _resolve_under_root(IMAGES_EDITS_DIR / f"{safe_name}_{ts}.png", IMAGES_EDITS_DIR)
+    shutil.copy2(out_files[0], dst)
+    elapsed = round(time.monotonic() - t0, 2)
+    rel = dst.relative_to(ALLOWED_IMAGE_ROOT).as_posix()
+    meta_path = dst.with_suffix(".meta.json")
+    meta = {
+        "workflow": "flux3_klein_edit",
+        "input_image": str(src),
+        "output_image": str(dst),
+        "rel_path": rel,
+        "url": f"/images/file?path={quote(rel)}",
+        "prompt": clean_prompt,
+        "width": w,
+        "height": h,
+        "steps": step_n,
+        "seed": run_seed,
+        "upsampler": bool(upsampler),
+        "lora": lora_meta,
+        "elapsed_s": elapsed,
+        "created_at": dt.datetime.now().isoformat(timespec="seconds"),
+    }
+    meta_path.write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    _touch_comfy_active()
+    return {
+        "output_image": str(dst),
+        "rel_path": rel,
+        "url": meta["url"],
+        "meta_file": str(meta_path),
+        "out_dir": str(IMAGES_EDITS_DIR),
+        "seed": run_seed,
+        "size_mb": round(dst.stat().st_size / (1024 * 1024), 2),
+        "elapsed_s": elapsed,
+        "lora": lora_meta,
+    }
+
+
+def list_image_library(limit: int = 30) -> list[dict[str, Any]]:
+    """List recent BATCH (generated/) and EDIT (edits/) images newest-first."""
+    _ensure_image_dirs()
+    found: list[tuple[Path, str, str]] = []
+    if IMAGES_GENERATED_DIR.is_dir():
+        for p in IMAGES_GENERATED_DIR.rglob("*"):
+            if p.is_file() and p.suffix.lower() in _DATASET_IMG_EXTS:
+                found.append((p, "BATCH", "generated"))
+    if IMAGES_EDITS_DIR.is_dir():
+        for p in IMAGES_EDITS_DIR.iterdir():
+            if p.is_file() and p.suffix.lower() in _DATASET_IMG_EXTS:
+                found.append((p, "EDIT", "edits"))
+    found.sort(key=lambda item: item[0].stat().st_mtime, reverse=True)
+    items: list[dict[str, Any]] = []
+    for p, tag, source in found[: max(1, min(int(limit or 30), 100))]:
+        st = p.stat()
+        rel = p.relative_to(ALLOWED_IMAGE_ROOT).as_posix()
+        items.append({
+            "name": p.name,
+            "tag": tag,
+            "source": source,
+            "folder": str(p.parent),
+            "rel_path": rel,
+            "path": str(p),
+            "url": f"/images/file?path={quote(rel)}",
+            "size_mb": round(st.st_size / (1024 * 1024), 2),
+            "modified": int(st.st_mtime),
+        })
+    return items
+
+
+def resolve_image_file(rel_path: str) -> Path:
+    """Resolve an image path strictly inside /mnt/ai_data/outputs/images/ (blocks traversal/outside paths)."""
+    raw = (rel_path or "").strip()
+    if not raw or "\x00" in raw or ".." in Path(raw).parts:
+        raise PermissionError("Invalid image path")
+    p = Path(raw)
+    if p.is_absolute():
+        raise PermissionError("Absolute paths are not permitted")
+    target = _resolve_under_root(ALLOWED_IMAGE_ROOT / p, ALLOWED_IMAGE_ROOT)
+    if not target.is_file() or target.suffix.lower() not in _DATASET_IMG_EXTS:
+        raise FileNotFoundError("Image file not found")
+    return target

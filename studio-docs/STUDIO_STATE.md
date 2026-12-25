@@ -23,7 +23,7 @@
 | **Quick Resume Pointer** | `/home/vigneswaran-m/agent-workspace/studio-docs/RESUME.md` (auto-loaded by `opencode`) | VERIFIED |
 | **Global Agent Wiring** | `/home/vigneswaran-m/agent-workspace/studio-docs/AGENTS.md` (symlinked to `~/.config/opencode/` & `~/.gemini/`) · `~/.config/opencode/{opencode.jsonc,plugins/doc-audit.js}` | VERIFIED |
 | **Docs Desktop Shortcut** | `/home/vigneswaran-m/Desktop/NOIRSHOT-Docs.desktop` (`open-docs.sh`) | VERIFIED |
-| SD.Next (Image) | `/mnt/ai_data/environments/sdnext/app` · `http://127.0.0.1:7860` (`./webui.sh --use-rocm --debug --listen --api`) | VERIFIED |
+| ComfyUI (Image + Music) | `/mnt/ai_data/environments/comfyui/app` · `http://127.0.0.1:8188` (`studio comfyui`, 15m auto-idle) · Workflows: `ubuntu-assistant/workflows/flux3_klein_{edit,t2i}_api.json` | VERIFIED |
 | AssetFurnace (3D) | `/mnt/ai_data/apps/assetfurnace` · `http://127.0.0.1:8777` (`./lab`) · Blender 5.3.0 `/home/vigneswaran-m/Applications/blender-5.3.0-linux-x64/blender` | VERIFIED |
 | Voice Studio (Qwen3-TTS) | `/mnt/ai_data/environments/qwen3-tts` · `/mnt/ai_data/agents/voice_studio.py` · Mic `plughw:1,0` · Port: `:7861` | VERIFIED |
 | ACE Music V1 Flash (Music) | `~/.local/bin/acemusic` · `/mnt/ai_data/environments/acemusic` (324 MB base) · `/mnt/ai_data/apps/acemusic-cpp` (Vulkan) · `http://127.0.0.1:23765` · Out: `/media/vigneswaran-m/Shared1/Music_Bank` | VERIFIED |
@@ -35,15 +35,14 @@
 ## 2. Models (Active vs. Retired)
 | Workload | Role | Active Model / Exact Shared1 Path |
 | :--- | :--- | :--- |
-| Image | Everyday / Mid | `Disty0/Z-Image-Turbo-SDNQ-uint4-svd-r32` (`Shared1/AI_Models/SDNext/Diffusers/`) |
-| Image | Quality | `OzzyGT/Qwen_Image_2_1_Turbo_sdnq_dynamic_8bit` (`Shared1/AI_Models/SDNext/Diffusers/`) |
+| Image | Edit / T2I (Distilled) | `black-forest-labs/flux-3-image-klein-comfy` INT8 + `qwen3vl_4b_int8_convrot` + `qwen3.5_9b_flux3_prompt_upsampler_w4a8` + `flux2-vae` (`Shared1/AI_Models/ComfyUI/`, `loras/` ready) |
 | 3D | Mesh / Matte / Detail | Pixal3D C++ (`Shared1/AI_Models/pixal3d-cpp/pixal3d-sv`) · BiRefNet-lite (`Shared1/AI_Models/u2net/birefnet-lite-lean.onnx`) · Real-ESRGAN (ready) |
 | Voice | TTS / Cloning | Qwen3-TTS (`/mnt/ai_data/models/qwen3-tts/Qwen3-TTS-12Hz-1.7B-Base`, `vignes_ref.wav` verified) · Indic-Speak *(removed 2026-12-24)* |
 | LLM (Local) | Everyday+Vision / Complex | `gemma4:26b-a4b-it-qat` (15 GB, 60.38 tok/s, 97% GPU / 3% CPU) · `qwen4:35b-a3b-q4_K_M` (36 GB, 34.96 tok/s, 4.42/5) |
 | Music | Instrumental / Full Song | ACE Music V1 Flash (`--backend cpp --lm-backend cpp`, `Vulkan0` `RADV GFX1200`, `Shared1/AI_Models/ACE-Music-V1-Flash`) |
 | LLM (Cloud) | Zero-VRAM Infra | OpenCode Free (`DeepSeek V4.1 Flash Free`, `Hy4 flash Free`) · OpenRouter (`$10` loaded, `$7` key cap, `1,000 :free/day`) |
 
-- **Retired / Dropped (Do Not Re-Suggest):** Chatterbox (venv + 3.0 GB NTFS removed), Indic-Speak (6.7G NTFS + scratch + API label removed 2026-12-24), TRELLIS2_HF (12K stub removed 2026-12-24), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
+- **Retired / Dropped (Do Not Re-Suggest):** SD.Next (`:7860`, app + venv + 30G `Shared1/AI_Models/SDNext` + Z-Image Turbo / Qwen Image 2.1 removed 2026-12-25), Chatterbox (venv + 3.0 GB NTFS removed), Indic-Speak (6.7G NTFS + scratch + API label removed 2026-12-24), TRELLIS2_HF (12K stub removed 2026-12-24), WAN 2.1/2.2 video blobs (deleted), FLUX.1-dev (removed), FLUX.2 Klein 4B (marked for removal), SkinTokens & TRELLIS.2 (skipped), Gemma 4 12B Q8 (excluded), `gpt-oss:20b` (removed), `qwen2.5:0.5b-instruct` (removed), Rofi (dropped).
 
 ## 3. Work in Progress (Active Branches)
 | Branch Sheet | Scope | Status | Immediate Next Step |
@@ -90,3 +89,6 @@
   - **Architecture:** Created `/mnt/ai_data/outputs/music/{references,mastered,stems,vocals,releases}` and `workflows_manifest.json` (`Flow B` primary → `Flow A` commercial backup → `ACE-Step 1.5 XL Base` editing/LoRA).
   - **CLI & Backend:** ComfyUI `--reserve-vram 2`, added `studio sync`, 15-min ComfyUI auto-idle watchdog (`GET /queue`), CPU daemon-thread bypass for `music_master` (`CPU_WORKFLOWS`), Pre-EQ (`highpass=f=30`, `treble=g=-2.5:f=4500`) + `ebur128` LUFS/dBTP + `.meta.json` sidecar in `run_matchering()`, `GET /music/references`, and stem guard (stops `:8188` first; ensures `:23765` online because `acemusic separate` auto-bootstraps Python 3.14 + ROCm vLLM on `/` if offline).
   - **UI:** Manifest-ordered quick-cards with `Copy` & `Launch & Open`, `STUDIO MODE` updated (`48 kHz BF16 Flow B`), dedicated `#music-reference-paths` datalist, auto-fill output name + Flow A treble auto-check, LUFS/dBTP readout, and level-matched A/B toggle (`Match Volume`).
+- **2026-12-25 | Pass 4A+4B Retire SD.Next + FLUX 3 Image Klein + 5-Tab Image Studio:**
+  - **Cleanup & Weights (4A):** Removed SD.Next (`:7860`, 19G `du`/3G net `/mnt/ai_data` + 30G `Shared1`), `~/klein-monitor`, and 20 old `.backups`; verified `torch 2.15.0+rocm10.2.0`/`comfy-kitchen 0.2.45` (`comfyui`) & `qwen3-tts` intact; downloaded lean FLUX 3 Image Klein Distilled INT8 + `qwen3vl_4b_int8_convrot` + `qwen3.5_9b_flux3_prompt_upsampler_w4a8` + `flux2-vae` + `licenses/flux3_klein__LICENSE` (`Shared1/AI_Models/ComfyUI/`, 16.5 GiB). Edit API smoke test passed in `39.35s` (`15358.8 MiB` peak VRAM, native ROCm `asym_w4a8_int8`).
+  - **T2I, Backend & 5-Tab UI (4B):** Added `workflows/flux3_klein_t2i_api.json` (smoke test `54.62s`, `14802.0 MiB` peak VRAM, `mtp: "off"`, LoRA guard); extended `studio sync` allowlist (`diagnostics.py`, `flux3_klein_{edit,t2i}_api.json`); added `/images/{loras,library,file,datasets,upload,batch,edit}` + `/trainer/{status,launch,stop}` (`jobs.sqlite` queue, strict `ALLOWED_IMAGE_ROOT` checks); split Create Studio into 5 tabs (`Voice`, `Image Studio`, `Tamil → English Dub`, `3D Models`, `Music & Riffs`) with training-first datasets/captions/LoRA UI, zero stale `SD.Next`/`Qwen 2.1`/`Z-Image`/`WAN 2.2` strings.
